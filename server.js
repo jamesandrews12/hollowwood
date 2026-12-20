@@ -1,0 +1,341 @@
+// Hollowwood — online co-op survival server.
+// Serves the client from /public and runs the authoritative world over WebSockets.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { HALF, MONSTERS, RECIPES, DAY_LENGTH, height } from './public/shared.js';
+
+const PORT = process.env.PORT || 3000;
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+
+const server = http.createServer((req, res) => {
+  const url = decodeURIComponent(req.url.split('?')[0]);
+  const file = path.join(ROOT, url === '/' ? 'index.html' : url);
+  if (!file.startsWith(ROOT)) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404); return res.end('Not found'); }
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+    res.end(data);
+  });
+});
+const wss = new WebSocketServer({ server });
+
+// ---------- world state ----------
+let nextId = 1;
+const players = new Map();   // id -> player
+const monsters = new Map();
+const bolts = new Map();
+const resources = new Map(); // trees / rocks
+const builds = new Map();    // campfires / walls
+let clock = DAY_LENGTH * 0.3; // start in the morning
+let day = 1;
+let bossAlive = false;
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const clampW = v => Math.max(-HALF + 2, Math.min(HALF - 2, v));
+const isNight = () => { const t = (clock % DAY_LENGTH) / DAY_LENGTH; return t > 0.62 || t < 0.08; };
+
+function spawnResources() {
+  for (let i = 0; i < 520; i++) {
+    const x = rand(-HALF + 5, HALF - 5), z = rand(-HALF + 5, HALF - 5);
+    if (Math.hypot(x, z) < 14) continue;
+    const type = Math.random() < 0.72 ? 'tree' : 'rock';
+    const id = nextId++;
+    resources.set(id, { id, type, x, z, hp: type === 'tree' ? 5 : 7, gone: 0, s: rand(0.8, 1.4) });
+  }
+}
+spawnResources();
+
+function send(ws, msg) { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); }
+function broadcast(msg) { const s = JSON.stringify(msg); for (const p of players.values()) if (p.ws.readyState === 1) p.ws.send(s); }
+const resInfo = r => ({ id: r.id, type: r.type, x: r.x, z: r.z, s: r.s, gone: r.gone > 0 });
+const buildInfo = b => ({ id: b.id, type: b.type, x: b.x, z: b.z, ry: b.ry, hp: b.hp, owner: b.owner });
+
+// ---------- connections ----------
+wss.on('connection', ws => {
+  let me = null;
+  ws.on('message', raw => {
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m.t === 'join' && !me) {
+      const id = nextId++;
+      me = { id, ws, name: String(m.name || 'Wanderer').slice(0, 16), color: Math.floor(rand(0, 360)),
+        x: rand(-5, 5), z: rand(-5, 5), ry: 0, hp: 100, maxHp: 100, dmg: 12,
+        wood: 0, stone: 0, sword: false, armor: false, dead: 0, atkCd: 0, kills: 0, anim: 0 };
+      players.set(id, me);
+      send(ws, { t: 'welcome', id, resources: [...resources.values()].map(resInfo), builds: [...builds.values()].map(buildInfo), day });
+      broadcast({ t: 'msg', text: `${me.name} has entered Hollowwood.` });
+      return;
+    }
+    if (!me) return;
+    if (m.t === 'move' && !me.dead) {
+      // trust client movement but clamp speed and bounds
+      const nx = clampW(+m.x || 0), nz = clampW(+m.z || 0);
+      if (Math.hypot(nx - me.x, nz - me.z) < 6) { me.x = nx; me.z = nz; }
+      me.ry = +m.ry || 0; me.anim = m.moving ? 1 : 0;
+    } else if (m.t === 'attack' && !me.dead && me.atkCd <= 0) {
+      me.atkCd = 0.45;
+      playerAttack(me);
+    } else if (m.t === 'craft') {
+      craft(me, m.item);
+    } else if (m.t === 'chat') {
+      const text = String(m.text || '').slice(0, 120).trim();
+      if (text) broadcast({ t: 'msg', text: `${me.name}: ${text}` });
+    }
+  });
+  ws.on('close', () => {
+    if (!me) return;
+    players.delete(me.id);
+    broadcast({ t: 'msg', text: `${me.name} left.` });
+  });
+});
+
+function playerAttack(p) {
+  broadcast({ t: 'swing', id: p.id });
+  const fx = Math.sin(p.ry), fz = Math.cos(p.ry);
+  const inFront = (o, reach) => {
+    const dx = o.x - p.x, dz = o.z - p.z, d = Math.hypot(dx, dz);
+    return d < reach && (d < 1 || (dx * fx + dz * fz) / d > 0.35);
+  };
+  // hit monsters first
+  let hitSomething = false;
+  for (const m of monsters.values()) {
+    if (inFront(m, 2.8 + MONSTERS[m.type].size * 0.6)) {
+      m.hp -= p.dmg; hitSomething = true;
+      m.target = p.id;
+      // knockback
+      const d = dist(m, p) || 1;
+      m.x += (m.x - p.x) / d * (MONSTERS[m.type].boss ? 0.3 : 1.2);
+      m.z += (m.z - p.z) / d * (MONSTERS[m.type].boss ? 0.3 : 1.2);
+      broadcast({ t: 'hit', x: m.x, z: m.z, mid: m.id });
+      if (m.hp <= 0) killMonster(m, p);
+    }
+  }
+  if (hitSomething) return;
+  // otherwise gather a resource
+  let best = null, bd = 1e9;
+  for (const r of resources.values()) {
+    if (r.gone > 0) continue;
+    const d = dist(r, p);
+    if (d < bd && inFront(r, 3.4)) { best = r; bd = d; }
+  }
+  if (best) {
+    best.hp -= p.sword ? 2 : 1;
+    if (best.type === 'tree') p.wood += 1; else p.stone += 1;
+    broadcast({ t: 'chop', id: best.id });
+    if (best.hp <= 0) {
+      best.gone = 60; // respawn after 60 s
+      if (best.type === 'tree') p.wood += 2; else p.stone += 2;
+      broadcast({ t: 'res', r: resInfo(best) });
+    }
+  }
+}
+
+function killMonster(m, killer) {
+  monsters.delete(m.id);
+  const def = MONSTERS[m.type];
+  killer.kills += def.xp;
+  killer.wood += def.boss ? 20 : Math.floor(rand(0, 2));
+  killer.stone += def.boss ? 20 : Math.floor(rand(0, 2));
+  if (def.boss) { bossAlive = false; broadcast({ t: 'msg', text: `The Ogre King has fallen to ${killer.name}!`, big: true }); }
+  broadcast({ t: 'die', mid: m.id, x: m.x, z: m.z });
+}
+
+function craft(p, item) {
+  const r = RECIPES[item]; if (!r || p.dead) return;
+  if (item === 'sword' && p.sword) return;
+  if (item === 'armor' && p.armor) return;
+  if (p.wood < r.wood || p.stone < r.stone) return send(p.ws, { t: 'msg', text: `Need ${r.wood} wood and ${r.stone} stone.` });
+  p.wood -= r.wood; p.stone -= r.stone;
+  if (item === 'sword') { p.sword = true; p.dmg = 26; }
+  else if (item === 'armor') { p.armor = true; p.maxHp = 170; p.hp = Math.min(p.maxHp, p.hp + 70); }
+  else {
+    const id = nextId++;
+    const b = { id, type: item, x: p.x + Math.sin(p.ry) * 3, z: p.z + Math.cos(p.ry) * 3, ry: p.ry,
+      hp: item === 'wall' ? 150 : 300, owner: p.name };
+    builds.set(id, b);
+    broadcast({ t: 'build', b: buildInfo(b) });
+  }
+  send(p.ws, { t: 'msg', text: `Crafted ${r.label.split(' (')[0]}.` });
+}
+
+// ---------- monster AI ----------
+function spawnMonster(type, near) {
+  const a = rand(0, Math.PI * 2), r = rand(55, 85);
+  const x = clampW(near.x + Math.cos(a) * r), z = clampW(near.z + Math.sin(a) * r);
+  for (const b of builds.values()) if (b.type === 'campfire' && Math.hypot(b.x - x, b.z - z) < 14) return;
+  const id = nextId++;
+  const def = MONSTERS[type];
+  monsters.set(id, { id, type, x, z, ry: 0, hp: def.hp, maxHp: def.hp, cd: 0, target: 0,
+    wx: x, wz: z, wanderT: 0, anim: 0 });
+}
+
+function pickType() {
+  const n = isNight();
+  const roll = Math.random();
+  if (day >= 2 && roll < (n ? 0.12 : 0.04)) return 'troll';
+  if (day >= 2 && roll < (n ? 0.25 : 0.1)) return 'witch';
+  return Math.random() < 0.55 ? 'wolf' : 'goblin';
+}
+
+let spawnTimer = 0;
+function tick(dt) {
+  const prevNight = isNight();
+  clock += dt;
+  if (clock >= DAY_LENGTH * day + DAY_LENGTH * 0.3) {
+    day++;
+    broadcast({ t: 'msg', text: `Dawn of day ${day}. The monsters grow bolder…`, big: true });
+  }
+  if (!prevNight && isNight()) {
+    broadcast({ t: 'msg', text: 'Night falls. They are coming.', big: true });
+    // every 3rd night: the Ogre King
+    const alive = [...players.values()].filter(p => !p.dead);
+    if (day % 3 === 0 && !bossAlive && alive.length) {
+      bossAlive = true; spawnMonster('ogre', alive[0]);
+      broadcast({ t: 'msg', text: 'The ground shakes… the Ogre King hunts tonight!', big: true });
+    }
+  }
+
+  const alive = [...players.values()].filter(p => !p.dead);
+
+  // spawning
+  spawnTimer -= dt;
+  const cap = Math.min(60, (isNight() ? 10 : 4) * Math.max(1, alive.length) + day * 2);
+  if (spawnTimer <= 0 && alive.length && monsters.size < cap) {
+    spawnTimer = isNight() ? 1.2 : 3.5;
+    const near = alive[Math.floor(Math.random() * alive.length)];
+    const type = pickType();
+    const pack = type === 'wolf' ? Math.floor(rand(2, 4)) : 1;
+    for (let i = 0; i < pack; i++) spawnMonster(type, near);
+  }
+
+  const fires = [...builds.values()].filter(b => b.type === 'campfire');
+  const walls = [...builds.values()].filter(b => b.type === 'wall');
+
+  for (const m of monsters.values()) {
+    const def = MONSTERS[m.type];
+    m.cd -= dt;
+    // find target
+    let tgt = players.get(m.target);
+    if (!tgt || tgt.dead || dist(tgt, m) > def.aggro * 1.8) {
+      tgt = null; let bd = (isNight() ? 1.6 : 0.55) * def.aggro;
+      for (const p of alive) { const d = dist(p, m); if (d < bd) { bd = d; tgt = p; } }
+      m.target = tgt ? tgt.id : 0;
+    }
+    let mx = 0, mz = 0, speed = def.speed;
+    if (tgt) {
+      const d = dist(tgt, m);
+      m.ry = Math.atan2(tgt.x - m.x, tgt.z - m.z);
+      const want = def.ranged ? def.range * 0.7 : def.range * 0.8;
+      if (d > want) { mx = (tgt.x - m.x) / d; mz = (tgt.z - m.z) / d; }
+      else if (def.ranged && d < want * 0.5) { mx = -(tgt.x - m.x) / d; mz = -(tgt.z - m.z) / d; }
+      if (d <= def.range && m.cd <= 0) {
+        m.cd = def.cd;
+        if (def.ranged) {
+          const id = nextId++;
+          bolts.set(id, { id, x: m.x, z: m.z, vx: (tgt.x - m.x) / d * 16, vz: (tgt.z - m.z) / d * 16, life: 2.5, dmg: def.dmg });
+        } else {
+          hurtPlayer(tgt, def.dmg, m);
+          broadcast({ t: 'mswing', mid: m.id });
+        }
+      }
+    } else {
+      // wander
+      m.wanderT -= dt;
+      if (m.wanderT <= 0) { m.wanderT = rand(3, 8); m.wx = clampW(m.x + rand(-20, 20)); m.wz = clampW(m.z + rand(-20, 20)); }
+      const d = Math.hypot(m.wx - m.x, m.wz - m.z);
+      if (d > 1) { mx = (m.wx - m.x) / d; mz = (m.wz - m.z) / d; speed *= 0.4; m.ry = Math.atan2(mx, mz); }
+    }
+    // campfires repel (except the boss)
+    for (const f of fires) {
+      const d = Math.hypot(m.x - f.x, m.z - f.z);
+      if (d < 9 && !def.boss) { mx += (m.x - f.x) / d * 2; mz += (m.z - f.z) / d * 2; }
+    }
+    const len = Math.hypot(mx, mz);
+    if (len > 0) { m.x += mx / len * speed * dt; m.z += mz / len * speed * dt; }
+    // walls block and get damaged
+    for (const w of walls) {
+      const d = Math.hypot(m.x - w.x, m.z - w.z), r = 2.2 + def.size * 0.4;
+      if (d < r) {
+        m.x = w.x + (m.x - w.x) / (d || 1) * r; m.z = w.z + (m.z - w.z) / (d || 1) * r;
+        if (m.cd <= 0) { m.cd = def.cd; w.hp -= def.dmg; if (w.hp <= 0) { builds.delete(w.id); broadcast({ t: 'unbuild', id: w.id }); } }
+      }
+    }
+    m.x = clampW(m.x); m.z = clampW(m.z);
+    m.anim = len > 0 ? 1 : 0;
+  }
+  // monsters don't stack
+  const ms = [...monsters.values()];
+  for (let i = 0; i < ms.length; i++) for (let j = i + 1; j < ms.length; j++) {
+    const a = ms[i], b = ms[j], r = (MONSTERS[a.type].size + MONSTERS[b.type].size) * 0.6;
+    const d = dist(a, b);
+    if (d < r && d > 0.001) { const push = (r - d) / 2; a.x += (a.x - b.x) / d * push; a.z += (a.z - b.z) / d * push; b.x -= (a.x - b.x) / d * push; b.z -= (a.z - b.z) / d * push; }
+  }
+  // despawn far-away monsters
+  for (const m of monsters.values()) {
+    if (!alive.some(p => dist(p, m) < 140) && !MONSTERS[m.type].boss) monsters.delete(m.id);
+  }
+
+  // witch bolts
+  for (const b of bolts.values()) {
+    b.x += b.vx * dt; b.z += b.vz * dt; b.life -= dt;
+    for (const p of alive) if (Math.hypot(p.x - b.x, p.z - b.z) < 1.2) { hurtPlayer(p, b.dmg); b.life = 0; break; }
+    if (b.life <= 0) bolts.delete(b.id);
+  }
+
+  // players: cooldowns, campfire healing, respawn
+  for (const p of players.values()) {
+    p.atkCd -= dt;
+    if (p.dead) {
+      p.dead -= dt;
+      if (p.dead <= 0) { p.dead = 0; p.hp = p.maxHp; p.x = rand(-5, 5); p.z = rand(-5, 5); send(p.ws, { t: 'respawn', x: p.x, z: p.z }); }
+      continue;
+    }
+    const nearFire = fires.some(f => Math.hypot(f.x - p.x, f.z - p.z) < 7);
+    p.hp = Math.min(p.maxHp, p.hp + dt * (nearFire ? 8 : 0.8));
+  }
+  // resources respawn
+  for (const r of resources.values()) if (r.gone > 0) {
+    r.gone -= dt;
+    if (r.gone <= 0) { r.gone = 0; r.hp = r.type === 'tree' ? 5 : 7; broadcast({ t: 'res', r: resInfo(r) }); }
+  }
+  // campfires burn down slowly
+  for (const f of fires) { f.hp -= dt * 0.5; if (f.hp <= 0) { builds.delete(f.id); broadcast({ t: 'unbuild', id: f.id }); } }
+}
+
+function hurtPlayer(p, dmg, from) {
+  if (p.dead) return;
+  p.hp -= p.armor ? dmg * 0.7 : dmg;
+  send(p.ws, { t: 'ouch' });
+  if (p.hp <= 0) {
+    p.hp = 0; p.dead = 8;
+    p.wood = Math.floor(p.wood / 2); p.stone = Math.floor(p.stone / 2);
+    broadcast({ t: 'msg', text: `${p.name} was slain${from ? ' by a ' + from.type : ''}! Respawning…` });
+  }
+}
+
+// ---------- loops ----------
+let last = Date.now();
+setInterval(() => {
+  const now = Date.now(); const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  tick(dt);
+}, 1000 / 30);
+
+setInterval(() => {
+  const r1 = v => Math.round(v * 100) / 100;
+  broadcast({
+    t: 'state', clock: r1(clock), day,
+    players: [...players.values()].map(p => ({ id: p.id, name: p.name, color: p.color, x: r1(p.x), z: r1(p.z), ry: r1(p.ry),
+      hp: Math.round(p.hp), maxHp: p.maxHp, wood: p.wood, stone: p.stone, sword: p.sword, armor: p.armor, dead: p.dead > 0, kills: p.kills, anim: p.anim })),
+    monsters: [...monsters.values()].map(m => ({ id: m.id, type: m.type, x: r1(m.x), z: r1(m.z), ry: r1(m.ry), hp: Math.round(m.hp), maxHp: m.maxHp, anim: m.anim })),
+    bolts: [...bolts.values()].map(b => ({ id: b.id, x: r1(b.x), z: r1(b.z) })),
+  });
+}, 1000 / 15);
+
+server.listen(PORT, () => {
+  console.log(`Hollowwood running: http://localhost:${PORT}`);
+  console.log('Friends on your network can join with your PC\'s IP address and the same port.');
+});
