@@ -83,6 +83,7 @@ wss.on('connection', ws => {
       me = { id, ws, name: String(m.name || 'Wanderer').slice(0, 16), color: Math.floor(rand(0, 360)),
         x: rand(-5, 5), z: rand(-5, 5), ry: 0, hp: 100, maxHp: 100, dmg: 12,
         wood: 0, stone: 0, fibre: 0, axe: false, camp: false, warmth: 100, wet: 0, sick: 0, sword: false, armor: false, dead: 0, atkCd: 0, kills: 0, anim: 0 };
+      restoreProfile(me);
       players.set(id, me);
       send(ws, { t: 'welcome', id, resources: [...resources.values()].map(resInfo), builds: [...builds.values()].map(buildInfo), day });
       broadcast({ t: 'msg', text: `${me.name} has entered Hollowwood.` });
@@ -110,6 +111,7 @@ wss.on('connection', ws => {
   });
   ws.on('close', () => {
     if (!me) return;
+    storeProfile(me);
     players.delete(me.id);
     broadcast({ t: 'msg', text: `${me.name} left.` });
   });
@@ -410,6 +412,54 @@ setInterval(() => {
     bolts: [...bolts.values()].map(b => ({ id: b.id, x: r1(b.x), z: r1(b.z) })),
   });
 }, 1000 / 15);
+
+// ---------- saving ----------
+// World and players are saved to a JSON file every 30 s and on shutdown.
+// Players are remembered by name (case-insensitive).
+const SAVE_FILE = process.env.SAVE_FILE || path.join(path.dirname(fileURLToPath(import.meta.url)), 'hollowwood-save.json');
+const profiles = new Map();
+const KEEP = ['x', 'z', 'hp', 'maxHp', 'dmg', 'wood', 'stone', 'fibre', 'axe', 'camp', 'sword', 'armor', 'kills', 'warmth', 'wet', 'sick'];
+const keyOf = name => name.trim().toLowerCase();
+function storeProfile(p) {
+  const d = {}; for (const k of KEEP) d[k] = p[k];
+  if (p.dead) { d.hp = d.maxHp; d.x = 0; d.z = 0; d.warmth = 100; d.wet = 0; d.sick = 0; }
+  profiles.set(keyOf(p.name), d);
+}
+function restoreProfile(p) {
+  const d = profiles.get(keyOf(p.name)); if (!d) return;
+  for (const k of KEEP) if (typeof d[k] === typeof p[k] && (typeof d[k] !== 'number' || Number.isFinite(d[k]))) p[k] = d[k];
+  p.x = clampW(p.x); p.z = clampW(p.z); p.hp = Math.max(1, Math.min(p.maxHp, p.hp));
+  for (const k of ['wood', 'stone', 'fibre', 'kills']) p[k] = Math.max(0, Math.floor(p[k]));
+  setTimeout(() => send(p.ws, { t: 'msg', text: `Welcome back, ${p.name}. Your progress was restored.` }), 500);
+  setTimeout(() => send(p.ws, { t: 'respawn', x: p.x, z: p.z }), 50);
+}
+function saveWorld() {
+  for (const p of players.values()) storeProfile(p);
+  const data = { version: 1, savedAt: new Date().toISOString(), clock, day, weather: weather.type,
+    builds: [...builds.values()], profiles: Object.fromEntries(profiles) };
+  try {
+    fs.writeFileSync(SAVE_FILE + '.tmp', JSON.stringify(data));
+    fs.renameSync(SAVE_FILE + '.tmp', SAVE_FILE);
+  } catch (e) { console.error('Save failed:', e.message); }
+}
+function loadWorld() {
+  let d;
+  try { d = JSON.parse(fs.readFileSync(SAVE_FILE, 'utf8')); } catch { return console.log('No save found, starting a new world.'); }
+  if (d.version !== 1) return console.log('Unknown save version, starting a new world.');
+  if (Number.isFinite(d.clock)) clock = d.clock;
+  if (Number.isInteger(d.day) && d.day > 0) day = d.day;
+  if (WEATHERS[d.weather]) weather.type = weather.prev = d.weather;
+  for (const b of d.builds || []) {
+    if (!RECIPES[b.type] || !Number.isFinite(b.x) || !Number.isFinite(b.z)) continue;
+    const id = nextId++;
+    builds.set(id, { id, type: b.type, x: clampW(b.x), z: clampW(b.z), ry: +b.ry || 0, hp: +b.hp || 100, owner: String(b.owner || '') });
+  }
+  for (const [k, v] of Object.entries(d.profiles || {})) if (v && typeof v === 'object') profiles.set(k, v);
+  console.log(`Loaded save: day ${day}, ${builds.size} builds, ${profiles.size} players.`);
+}
+loadWorld();
+setInterval(saveWorld, 30000);
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { saveWorld(); console.log('World saved.'); process.exit(0); });
 
 server.listen(PORT, () => {
   console.log(`Hollowwood running: http://localhost:${PORT}`);
