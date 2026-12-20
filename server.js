@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { HALF, MONSTERS, RECIPES, DAY_LENGTH, height } from './public/shared.js';
+import { HALF, MONSTERS, RECIPES, DAY_LENGTH, WEATHERS, WATER, height } from './public/shared.js';
 
 const PORT = process.env.PORT || 3000;
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
@@ -33,6 +33,19 @@ const builds = new Map();    // campfires / walls
 let clock = DAY_LENGTH * 0.3; // start in the morning
 let day = 1;
 let bossAlive = false;
+const weather = { type: 'clear', prev: 'clear', blend: 1, timer: 70, wind: Math.random() * Math.PI * 2 };
+const wx = k => WEATHERS[weather.prev][k] * (1 - weather.blend) + WEATHERS[weather.type][k] * weather.blend;
+function pickWeather() {
+  const n = isNight();
+  const w = { clear: 4, cloudy: 3, rain: 2.5, fog: 1.2 };
+  if (day >= 2 || clock > DAY_LENGTH * 0.9) Object.assign(w, { storm: n ? 3 : 1.8, sandstorm: 1.4, blizzard: n ? 2.2 : 1.2 });
+  delete w[weather.type];
+  let r = Math.random() * Object.values(w).reduce((a, b) => a + b, 0);
+  for (const [k, v] of Object.entries(w)) { r -= v; if (r <= 0) return k; }
+  return 'clear';
+}
+const WARN = { storm: 'A thunderstorm rolls in. Lightning strikes the high ground!', sandstorm: 'A SANDSTORM is coming! Hide behind walls!',
+  blizzard: 'A BLIZZARD descends. Find a fire or freeze!', rain: 'Heavy rain. You will soak through and catch a chill.', fog: 'A thick fog creeps through the trees…' };
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -40,10 +53,14 @@ const clampW = v => Math.max(-HALF + 2, Math.min(HALF - 2, v));
 const isNight = () => { const t = (clock % DAY_LENGTH) / DAY_LENGTH; return t > 0.62 || t < 0.08; };
 
 function spawnResources() {
-  for (let i = 0; i < 520; i++) {
-    const x = rand(-HALF + 5, HALF - 5), z = rand(-HALF + 5, HALF - 5);
+  for (let i = 0; i < 2600 && resources.size < 1100; i++) {
+    const x = rand(-HALF + 30, HALF - 30), z = rand(-HALF + 30, HALF - 30);
     if (Math.hypot(x, z) < 14) continue;
-    const type = Math.random() < 0.72 ? 'tree' : 'rock';
+    const h = height(x, z);
+    if (h < WATER + 0.6) continue;
+    const slope = Math.abs(height(x + 1, z) - h) + Math.abs(height(x, z + 1) - h);
+    const type = (h > 34 || slope > 1.1) ? 'rock' : Math.random() < 0.78 ? 'tree' : 'rock';
+    if (type === 'tree' && Math.random() < 0.35 && h > 18) continue;
     const id = nextId++;
     resources.set(id, { id, type, x, z, hp: type === 'tree' ? 5 : 7, gone: 0, s: rand(0.8, 1.4) });
   }
@@ -64,7 +81,7 @@ wss.on('connection', ws => {
       const id = nextId++;
       me = { id, ws, name: String(m.name || 'Wanderer').slice(0, 16), color: Math.floor(rand(0, 360)),
         x: rand(-5, 5), z: rand(-5, 5), ry: 0, hp: 100, maxHp: 100, dmg: 12,
-        wood: 0, stone: 0, sword: false, armor: false, dead: 0, atkCd: 0, kills: 0, anim: 0 };
+        wood: 0, stone: 0, warmth: 100, wet: 0, sick: 0, sword: false, armor: false, dead: 0, atkCd: 0, kills: 0, anim: 0 };
       players.set(id, me);
       send(ws, { t: 'welcome', id, resources: [...resources.values()].map(resInfo), builds: [...builds.values()].map(buildInfo), day });
       broadcast({ t: 'msg', text: `${me.name} has entered Hollowwood.` });
@@ -83,6 +100,10 @@ wss.on('connection', ws => {
       craft(me, m.item);
     } else if (m.t === 'chat') {
       const text = String(m.text || '').slice(0, 120).trim();
+      // testing aid, only when the server is started with HW_DEBUG=1
+      if (process.env.HW_DEBUG && text.startsWith('/weather ') && WEATHERS[text.slice(9)]) {
+        weather.prev = weather.type; weather.type = text.slice(9); weather.blend = 0.99; weather.timer = 300; return;
+      }
       if (text) broadcast({ t: 'msg', text: `${me.name}: ${text}` });
     }
   });
@@ -104,7 +125,7 @@ function playerAttack(p) {
   let hitSomething = false;
   for (const m of monsters.values()) {
     if (inFront(m, 2.8 + MONSTERS[m.type].size * 0.6)) {
-      m.hp -= p.dmg; hitSomething = true;
+      m.hp -= p.sick > 50 ? p.dmg * 0.7 : p.dmg; hitSomething = true;
       m.target = p.id;
       // knockback
       const d = dist(m, p) || 1;
@@ -201,6 +222,24 @@ function tick(dt) {
 
   const alive = [...players.values()].filter(p => !p.dead);
 
+  // weather
+  weather.blend = Math.min(1, weather.blend + dt / 12);
+  weather.wind += (Math.random() - 0.5) * dt * 0.2;
+  weather.timer -= dt;
+  if (weather.timer <= 0) {
+    weather.prev = weather.type; weather.type = pickWeather(); weather.blend = 0;
+    weather.timer = weather.type === 'clear' || weather.type === 'cloudy' ? rand(60, 120) : rand(45, 90);
+    if (WARN[weather.type]) broadcast({ t: 'msg', text: WARN[weather.type], big: weather.type !== 'rain' && weather.type !== 'fog' });
+  }
+  if (weather.type === 'storm' && weather.blend > 0.5 && alive.length && Math.random() < dt * 0.45) {
+    const p = alive[Math.floor(Math.random() * alive.length)];
+    const a = rand(0, Math.PI * 2), r = rand(4, 30);
+    const x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
+    broadcast({ t: 'lightning', x, z });
+    for (const q of alive) if (Math.hypot(q.x - x, q.z - z) < 5) hurtPlayer(q, 45, { type: 'lightning bolt' });
+    for (const m of monsters.values()) if (Math.hypot(m.x - x, m.z - z) < 5) { m.hp -= 80; if (m.hp <= 0) { monsters.delete(m.id); broadcast({ t: 'die', mid: m.id, x: m.x, z: m.z }); } }
+  }
+
   // spawning
   spawnTimer -= dt;
   const cap = Math.min(60, (isNight() ? 10 : 4) * Math.max(1, alive.length) + day * 2);
@@ -291,11 +330,33 @@ function tick(dt) {
     p.atkCd -= dt;
     if (p.dead) {
       p.dead -= dt;
-      if (p.dead <= 0) { p.dead = 0; p.hp = p.maxHp; p.x = rand(-5, 5); p.z = rand(-5, 5); send(p.ws, { t: 'respawn', x: p.x, z: p.z }); }
+      if (p.dead <= 0) { p.dead = 0; p.hp = p.maxHp; p.warmth = 100; p.wet = 0; p.sick = 0; p.x = rand(-5, 5); p.z = rand(-5, 5); send(p.ws, { t: 'respawn', x: p.x, z: p.z }); }
       continue;
     }
     const nearFire = fires.some(f => Math.hypot(f.x - p.x, f.z - p.z) < 7);
-    p.hp = Math.min(p.maxHp, p.hp + dt * (nearFire ? 8 : 0.8));
+    const sheltered = walls.some(w => Math.hypot(w.x - p.x, w.z - p.z) < 4);
+    const inWater = height(p.x, p.z) < WATER;
+    // wetness
+    p.wet += (nearFire ? -15 : inWater ? 25 : wx('wet') * (sheltered ? 0.4 : 1)) * dt;
+    p.wet = Math.max(0, Math.min(100, p.wet));
+    // body warmth
+    const cold = wx('cold') * (sheltered ? 0.6 : 1) + (isNight() ? 0.8 : 0) + p.wet / 100 * 1.4 - (p.armor ? 0.5 : 0);
+    if (nearFire) p.warmth += 12 * dt;
+    else if (cold > 0.25) p.warmth -= cold * 0.6 * dt;
+    else p.warmth += 1.2 * dt;
+    p.warmth = Math.max(0, Math.min(100, p.warmth));
+    // illness from cold and soaking
+    if (p.warmth < 35) p.sick += (35 - p.warmth) / 35 * 3 * dt;
+    if (p.wet > 70) p.sick += 0.5 * dt;
+    if (p.warmth > 60 && p.wet < 30) p.sick -= (nearFire ? 4 : 1.2) * dt;
+    p.sick = Math.max(0, Math.min(100, p.sick));
+    // health
+    if (p.sick < 40) p.hp = Math.min(p.maxHp, p.hp + dt * (nearFire ? 8 : 0.8));
+    let drain = 0;
+    if (p.warmth <= 0) drain += 3;
+    if (p.sick > 70) drain += 0.8;
+    if (!sheltered) drain += wx('dmg');
+    if (drain > 0) { p.hp -= drain * dt; if (p.hp <= 0) hurtPlayer(p, 1, { type: p.warmth <= 0 ? 'the cold' : p.sick > 70 ? 'sickness' : 'the sandstorm' }); }
   }
   // resources respawn
   for (const r of resources.values()) if (r.gone > 0) {
@@ -313,7 +374,7 @@ function hurtPlayer(p, dmg, from) {
   if (p.hp <= 0) {
     p.hp = 0; p.dead = 8;
     p.wood = Math.floor(p.wood / 2); p.stone = Math.floor(p.stone / 2);
-    broadcast({ t: 'msg', text: `${p.name} was slain${from ? ' by a ' + from.type : ''}! Respawning…` });
+    broadcast({ t: 'msg', text: `${p.name} was slain${from ? ' by ' + (MONSTERS[from.type] ? 'a ' : '') + from.type : ''}! Respawning…` });
   }
 }
 
@@ -327,9 +388,9 @@ setInterval(() => {
 setInterval(() => {
   const r1 = v => Math.round(v * 100) / 100;
   broadcast({
-    t: 'state', clock: r1(clock), day,
+    t: 'state', clock: r1(clock), day, weather: { type: weather.type, prev: weather.prev, blend: r1(weather.blend), wind: r1(weather.wind) },
     players: [...players.values()].map(p => ({ id: p.id, name: p.name, color: p.color, x: r1(p.x), z: r1(p.z), ry: r1(p.ry),
-      hp: Math.round(p.hp), maxHp: p.maxHp, wood: p.wood, stone: p.stone, sword: p.sword, armor: p.armor, dead: p.dead > 0, kills: p.kills, anim: p.anim })),
+      hp: Math.round(p.hp), maxHp: p.maxHp, wood: p.wood, stone: p.stone, warmth: Math.round(p.warmth), wet: Math.round(p.wet), sick: Math.round(p.sick), sword: p.sword, armor: p.armor, dead: p.dead > 0, kills: p.kills, anim: p.anim })),
     monsters: [...monsters.values()].map(m => ({ id: m.id, type: m.type, x: r1(m.x), z: r1(m.z), ry: r1(m.ry), hp: Math.round(m.hp), maxHp: m.maxHp, anim: m.anim })),
     bolts: [...bolts.values()].map(b => ({ id: b.id, x: r1(b.x), z: r1(b.z) })),
   });

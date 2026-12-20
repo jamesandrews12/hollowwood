@@ -35,29 +35,37 @@
   #banner { position: absolute; top: 22%; width: 100%; text-align: center; font-size: 34px; color: #e9c46a; text-shadow: 0 0 20px #000, 0 2px 4px #000; opacity: 0; transition: opacity 0.6s; }
   #roster { position: absolute; right: 16px; top: 16px; padding: 10px 14px; font-size: 13px; min-width: 170px; }
   #dead { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; font-size: 40px; color: #e74c3c; background: rgba(60,0,0,0.45); text-shadow: 0 2px 8px #000; }
+  .mini { height: 7px; margin: 3px 0 6px; background: #1d1d26; border-radius: 4px; overflow: hidden; }
+  .mini div { height: 100%; transition: width 0.3s; }
+  .lbl { font-size: 12px; opacity: 0.85; display: flex; justify-content: space-between; }
+  #status { color: #8fd3ff; font-weight: bold; }
+  #frost { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at center, rgba(255,255,255,0) 45%, rgba(190,225,255,0.55) 80%, rgba(235,248,255,0.95) 100%); }
+  #sandtint { position: absolute; inset: 0; opacity: 0; background: #b07a3a; mix-blend-mode: multiply; }
+  #join select { margin-top: 10px; width: 100%; padding: 9px; border-radius: 8px; background: #1a1622; color: #fff; border: 1px solid #555; font-family: inherit; font-size: 15px; }
   #hurt { position: absolute; inset: 0; box-shadow: inset 0 0 160px rgba(200,0,0,0.0); transition: box-shadow 0.25s; }
   #chat { position: absolute; left: 16px; bottom: 150px; width: 300px; display: none; pointer-events: auto; padding: 8px; border-radius: 6px; border: 1px solid #555; background: rgba(0,0,0,0.7); color: #fff; font-family: inherit; font-size: 14px; }
   #hint { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); font-size: 13px; opacity: 0.75; text-shadow: 0 1px 3px #000; }
   #cross { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: rgba(255,255,255,0.6); }
   @media (max-width: 700px) { #crafts, #roster { display: none; } #stats { width: 200px; } }
 </style>
-<script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }</script>
+<script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/" } }</script>
 </head>
 <body>
 <div id="join"><div class="panel">
   <h1>HOLLOWWOOD</h1>
   <p>The old tales were true. Wolves, goblins, trolls, witches and worse roam the forest, and they are hunting you. Survive together.</p>
   <input id="name" maxlength="16" placeholder="Your name" autocomplete="off">
+  <select id="quality"><option value="high">Graphics: High (strong PC)</option><option value="low">Graphics: Low (laptops, older PCs)</option></select>
   <button id="play">Enter the forest</button>
   <div class="keys">
     <b>WASD</b> move · <b>Shift</b> sprint · <b>Mouse</b> look (click to lock)<br>
     <b>Left click / Space</b> attack or chop trees and rocks<br>
-    <b>1</b> sword · <b>2</b> armour · <b>3</b> campfire · <b>4</b> wall · <b>Enter</b> chat
+    <b>1</b> sword · <b>2</b> armour · <b>3</b> campfire · <b>4</b> wall · <b>Enter</b> chat<br>Rain soaks you, cold makes you ill. Campfires warm and dry you; walls shelter you from storms.
   </div>
 </div></div>
 
 <div id="hud">
-  <div id="hurt"></div>
+  <div id="sandtint"></div><div id="frost"></div><div id="hurt"></div>
   <div id="cross"></div>
   <div id="log"></div>
   <div id="banner"></div>
@@ -66,6 +74,9 @@
   <div id="stats" class="panel">
     <div id="hptext">Health 100 / 100</div>
     <div class="bar"><div id="hpbar" style="width:100%"></div></div>
+    <div class="lbl"><span>🔥 Warmth</span><span id="status"></span></div><div class="mini"><div id="warmbar" style="width:100%;background:linear-gradient(90deg,#5dade2,#f5b041)"></div></div>
+    <div class="lbl"><span>💧 Wetness</span></div><div class="mini"><div id="wetbar" style="width:0;background:#3498db"></div></div>
+    <div class="lbl"><span>🤒 Illness</span></div><div class="mini"><div id="sickbar" style="width:0;background:#7dcea0"></div></div>
     <div class="row"><span>🪵 <b id="wood">0</b></span><span>🪨 <b id="stone">0</b></span><span>💀 <b id="kills">0</b></span></div>
     <div class="row" style="margin-top:6px;font-size:13px;opacity:.8"><span id="gear">Bare hands</span></div>
   </div>
