@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { HALF, MONSTERS, RECIPES, DAY_LENGTH, WEATHERS, WATER, height } from './public/shared.js';
+import { HALF, MONSTERS, RECIPES, YIELD, DAY_LENGTH, WEATHERS, WATER, height } from './public/shared.js';
 
 const PORT = process.env.PORT || 3000;
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
@@ -59,10 +59,11 @@ function spawnResources() {
     const h = height(x, z);
     if (h < WATER + 0.6) continue;
     const slope = Math.abs(height(x + 1, z) - h) + Math.abs(height(x, z + 1) - h);
-    const type = (h > 34 || slope > 1.1) ? 'rock' : Math.random() < 0.78 ? 'tree' : 'rock';
+    const roll = Math.random();
+    const type = (h > 34 || slope > 1.1) ? 'rock' : roll < 0.6 ? 'tree' : roll < 0.8 ? 'fern' : 'rock';
     if (type === 'tree' && Math.random() < 0.35 && h > 18) continue;
     const id = nextId++;
-    resources.set(id, { id, type, x, z, hp: type === 'tree' ? 5 : 7, gone: 0, s: rand(0.8, 1.4) });
+    resources.set(id, { id, type, x, z, hp: { tree: 5, rock: 7, fern: 2 }[type], gone: 0, s: rand(0.8, 1.4) });
   }
 }
 spawnResources();
@@ -81,7 +82,7 @@ wss.on('connection', ws => {
       const id = nextId++;
       me = { id, ws, name: String(m.name || 'Wanderer').slice(0, 16), color: Math.floor(rand(0, 360)),
         x: rand(-5, 5), z: rand(-5, 5), ry: 0, hp: 100, maxHp: 100, dmg: 12,
-        wood: 0, stone: 0, warmth: 100, wet: 0, sick: 0, sword: false, armor: false, dead: 0, atkCd: 0, kills: 0, anim: 0 };
+        wood: 0, stone: 0, fibre: 0, axe: false, camp: false, warmth: 100, wet: 0, sick: 0, sword: false, armor: false, dead: 0, atkCd: 0, kills: 0, anim: 0 };
       players.set(id, me);
       send(ws, { t: 'welcome', id, resources: [...resources.values()].map(resInfo), builds: [...builds.values()].map(buildInfo), day });
       broadcast({ t: 'msg', text: `${me.name} has entered Hollowwood.` });
@@ -144,12 +145,13 @@ function playerAttack(p) {
     if (d < bd && inFront(r, 3.4)) { best = r; bd = d; }
   }
   if (best) {
-    best.hp -= p.sword ? 2 : 1;
-    if (best.type === 'tree') p.wood += 1; else p.stone += 1;
+    best.hp -= 1;
+    const item = YIELD[best.type];
+    p[item] += item === 'wood' && p.axe ? 2 : 1;
     broadcast({ t: 'chop', id: best.id });
     if (best.hp <= 0) {
       best.gone = 60; // respawn after 60 s
-      if (best.type === 'tree') p.wood += 2; else p.stone += 2;
+      p[item] += item === 'fibre' ? 1 : 2;
       broadcast({ t: 'res', r: resInfo(best) });
     }
   }
@@ -169,16 +171,27 @@ function craft(p, item) {
   const r = RECIPES[item]; if (!r || p.dead) return;
   if (item === 'sword' && p.sword) return;
   if (item === 'armor' && p.armor) return;
-  if (p.wood < r.wood || p.stone < r.stone) return send(p.ws, { t: 'msg', text: `Need ${r.wood} wood and ${r.stone} stone.` });
-  p.wood -= r.wood; p.stone -= r.stone;
-  if (item === 'sword') { p.sword = true; p.dmg = 26; }
+  if (item === 'axe' && p.axe) return send(p.ws, { t: 'msg', text: 'You already have an axe.' });
+  const missing = ['wood', 'stone', 'fibre'].filter(k => p[k] < r[k]).map(k => `${r[k] - p[k]} ${k}`);
+  if (missing.length) return send(p.ws, { t: 'msg', text: `Need ${missing.join(', ')} more.` });
+  p.wood -= r.wood; p.stone -= r.stone; p.fibre -= r.fibre;
+  if (item === 'axe') p.axe = true;
+  else if (item === 'sword') { p.sword = true; p.dmg = 26; }
   else if (item === 'armor') { p.armor = true; p.maxHp = 170; p.hp = Math.min(p.maxHp, p.hp + 70); }
   else {
     const id = nextId++;
     const b = { id, type: item, x: p.x + Math.sin(p.ry) * 3, z: p.z + Math.cos(p.ry) * 3, ry: p.ry,
-      hp: item === 'wall' ? 150 : 300, owner: p.name };
+      hp: item === 'wall' ? 150 : item === 'shelter' ? 220 : 300, owner: p.name };
     builds.set(id, b);
     broadcast({ t: 'build', b: buildInfo(b) });
+    // camp goal: a campfire and a shelter of your own close together
+    if (!p.camp && (item === 'campfire' || item === 'shelter')) {
+      const other = item === 'campfire' ? 'shelter' : 'campfire';
+      if ([...builds.values()].some(o => o.type === other && o.owner === p.name && Math.hypot(o.x - b.x, o.z - b.z) < 14)) {
+        p.camp = true; p.wood += 5; p.stone += 5;
+        broadcast({ t: 'msg', text: `${p.name} has made camp! (+5 wood, +5 stone)`, big: true });
+      }
+    }
   }
   send(p.ws, { t: 'msg', text: `Crafted ${r.label.split(' (')[0]}.` });
 }
@@ -252,7 +265,8 @@ function tick(dt) {
   }
 
   const fires = [...builds.values()].filter(b => b.type === 'campfire');
-  const walls = [...builds.values()].filter(b => b.type === 'wall');
+  const walls = [...builds.values()].filter(b => b.type === 'wall' || b.type === 'shelter');
+  const shelters = [...builds.values()].filter(b => b.type === 'shelter');
 
   for (const m of monsters.values()) {
     const def = MONSTERS[m.type];
@@ -334,13 +348,14 @@ function tick(dt) {
       continue;
     }
     const nearFire = fires.some(f => Math.hypot(f.x - p.x, f.z - p.z) < 7);
-    const sheltered = walls.some(w => Math.hypot(w.x - p.x, w.z - p.z) < 4);
+    const underRoof = shelters.some(s => Math.hypot(s.x - p.x, s.z - p.z) < 2.6);
+    const sheltered = underRoof || walls.some(w => Math.hypot(w.x - p.x, w.z - p.z) < 4);
     const inWater = height(p.x, p.z) < WATER;
     // wetness
-    p.wet += (nearFire ? -15 : inWater ? 25 : wx('wet') * (sheltered ? 0.4 : 1)) * dt;
+    p.wet += (nearFire ? -15 : inWater ? 25 : underRoof ? Math.min(-2, wx('wet')) : wx('wet') * (sheltered ? 0.4 : 1)) * dt;
     p.wet = Math.max(0, Math.min(100, p.wet));
     // body warmth
-    const cold = wx('cold') * (sheltered ? 0.6 : 1) + (isNight() ? 0.8 : 0) + p.wet / 100 * 1.4 - (p.armor ? 0.5 : 0);
+    const cold = wx('cold') * (underRoof ? 0.25 : sheltered ? 0.6 : 1) + (isNight() ? 0.8 : 0) + p.wet / 100 * 1.4 - (p.armor ? 0.5 : 0);
     if (nearFire) p.warmth += 12 * dt;
     else if (cold > 0.25) p.warmth -= cold * 0.6 * dt;
     else p.warmth += 1.2 * dt;
@@ -373,7 +388,7 @@ function hurtPlayer(p, dmg, from) {
   send(p.ws, { t: 'ouch' });
   if (p.hp <= 0) {
     p.hp = 0; p.dead = 8;
-    p.wood = Math.floor(p.wood / 2); p.stone = Math.floor(p.stone / 2);
+    p.wood = Math.floor(p.wood / 2); p.stone = Math.floor(p.stone / 2); p.fibre = Math.floor(p.fibre / 2);
     broadcast({ t: 'msg', text: `${p.name} was slain${from ? ' by ' + (MONSTERS[from.type] ? 'a ' : '') + from.type : ''}! Respawning…` });
   }
 }
@@ -390,7 +405,7 @@ setInterval(() => {
   broadcast({
     t: 'state', clock: r1(clock), day, weather: { type: weather.type, prev: weather.prev, blend: r1(weather.blend), wind: r1(weather.wind) },
     players: [...players.values()].map(p => ({ id: p.id, name: p.name, color: p.color, x: r1(p.x), z: r1(p.z), ry: r1(p.ry),
-      hp: Math.round(p.hp), maxHp: p.maxHp, wood: p.wood, stone: p.stone, warmth: Math.round(p.warmth), wet: Math.round(p.wet), sick: Math.round(p.sick), sword: p.sword, armor: p.armor, dead: p.dead > 0, kills: p.kills, anim: p.anim })),
+      hp: Math.round(p.hp), maxHp: p.maxHp, wood: p.wood, stone: p.stone, fibre: p.fibre, axe: p.axe, camp: p.camp, warmth: Math.round(p.warmth), wet: Math.round(p.wet), sick: Math.round(p.sick), sword: p.sword, armor: p.armor, dead: p.dead > 0, kills: p.kills, anim: p.anim })),
     monsters: [...monsters.values()].map(m => ({ id: m.id, type: m.type, x: r1(m.x), z: r1(m.z), ry: r1(m.ry), hp: Math.round(m.hp), maxHp: m.maxHp, anim: m.anim })),
     bolts: [...bolts.values()].map(b => ({ id: b.id, x: r1(b.x), z: r1(b.z) })),
   });

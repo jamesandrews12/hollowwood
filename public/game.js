@@ -273,13 +273,18 @@ const pineTrunkGeo = new THREE.CylinderGeometry(0.18, 0.38, 3.6, 8).translate(0,
 const oakFoliageGeo = mergeGeometries([[0, 4.6, 0, 1.9], [1.2, 4.0, 0.4, 1.4], [-1.1, 4.2, -0.3, 1.5], [0.2, 5.6, -0.6, 1.3], [-0.4, 4.0, 1.1, 1.3]]
   .map(([x, y, z, r]) => jitter(new THREE.IcosahedronGeometry(r, 1).translate(x, y, z), 0.35)));
 const oakTrunkGeo = new THREE.CylinderGeometry(0.28, 0.5, 4.2, 8).translate(0, 2.1, 0);
+const fernGeo = mergeGeometries(Array.from({ length: 9 }, (_, i) => {
+  const g = new THREE.ConeGeometry(0.16, 1.5, 4).scale(1, 1, 0.25).translate(0, 0.75, 0);
+  g.rotateX(0.75 + (i % 3) * 0.12); g.rotateY(i / 9 * Math.PI * 2 + (i % 2) * 0.2); return g;
+}));
+const fernMat = new THREE.MeshStandardMaterial({ color: 0x4f7d34, roughness: 0.9, side: THREE.DoubleSide });
 const rockGeo = jitter(new THREE.IcosahedronGeometry(1.1, 1), 0.45).scale(1, 0.7, 1).translate(0, 0.35, 0);
 const barkMat = new THREE.MeshStandardMaterial({ map: barkTex, roughness: 1 });
 const pineMat = new THREE.MeshStandardMaterial({ color: 0x1f3d23, roughness: 0.9, flatShading: true });
 const oakMat = new THREE.MeshStandardMaterial({ color: 0x3d5c25, roughness: 0.9, flatShading: true });
 const rockMat = new THREE.MeshStandardMaterial({ map: rockTex, roughness: 0.85, flatShading: true });
 function inst(geo, mat) { const m = new THREE.InstancedMesh(geo, mat, MAX_RES); m.count = 0; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); return m; }
-const IM = { pineT: inst(pineTrunkGeo, barkMat), pineF: inst(pineFoliageGeo, pineMat), oakT: inst(oakTrunkGeo, barkMat), oakF: inst(oakFoliageGeo, oakMat), rock: inst(rockGeo, rockMat) };
+const IM = { pineT: inst(pineTrunkGeo, barkMat), pineF: inst(pineFoliageGeo, pineMat), oakT: inst(oakTrunkGeo, barkMat), oakF: inst(oakFoliageGeo, oakMat), rock: inst(rockGeo, rockMat), fern: inst(fernGeo, fernMat) };
 const resData = new Map(), resSlots = new Map();
 const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpS = new THREE.Vector3(), tmpP = new THREE.Vector3(), tmpC = new THREE.Color();
 function resMatrix(r, extraTilt = 0) {
@@ -289,12 +294,12 @@ function resMatrix(r, extraTilt = 0) {
 }
 function addRes(r) {
   resData.set(r.id, r);
-  const keys = r.type === 'rock' ? ['rock'] : (r.id % 3 === 0 ? ['oakT', 'oakF'] : ['pineT', 'pineF']);
+  const keys = r.type === 'rock' ? ['rock'] : r.type === 'fern' ? ['fern'] : (r.id % 3 === 0 ? ['oakT', 'oakF'] : ['pineT', 'pineF']);
   const slot = { keys, idx: [] };
   for (const k of keys) {
     const im = IM[k], i = im.count++;
     im.setMatrixAt(i, resMatrix(r));
-    tmpC.setHSL(k === 'rock' ? 0 : 0.28 + (r.id % 7) * 0.012, k === 'rock' ? 0 : 0.25, k.endsWith('F') ? 0.75 + (r.id % 5) * 0.06 : 0.85 + (r.id % 4) * 0.05);
+    tmpC.setHSL(k === 'rock' ? 0 : k === 'fern' ? 0.26 + (r.id % 5) * 0.015 : 0.28 + (r.id % 7) * 0.012, k === 'rock' ? 0 : 0.25, k.endsWith('F') || k === 'fern' ? 0.75 + (r.id % 5) * 0.06 : 0.85 + (r.id % 4) * 0.05);
     im.setColorAt(i, tmpC);
     slot.idx.push(i);
     im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
@@ -360,6 +365,16 @@ function addBuild(b) {
     flame.position.y = 0.8; inner.position.y = 0.6; g.add(flame, inner);
     const light = new THREE.PointLight(0xff8a2a, 6, 22, 1.4); light.position.y = 1.5; light.castShadow = HIGH; g.add(light);
     g.userData = { flame, light };
+  } else if (b.type === 'shelter') {
+    // A-frame lean-to: two sloped roofs on posts, a log back wall and a floor
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x8d6a3f, roughness: 1 });
+    for (const side of [-1, 1]) {
+      const roof = mesh(new THREE.BoxGeometry(1.6, 0.12, 3.2), roofMat, side * 0.62, 1.65, 0); roof.rotation.z = side * -0.75; g.add(roof);
+      for (const z of [-1.4, 1.4]) g.add(mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.2, 6), barkMat, side * 1.1, 1.1, z));
+    }
+    for (let i = 0; i < 6; i++) g.add(mesh(new THREE.CylinderGeometry(0.11, 0.11, 2.1, 6).rotateZ(Math.PI / 2), barkMat, 0, 0.15 + i * 0.3 * (1 - i * 0.08), -1.55));
+    g.add(mesh(new THREE.BoxGeometry(2.2, 0.06, 3), M(0x6e5434, { roughness: 1 }), 0, 0.03, 0));
+    g.rotation.y = b.ry;
   } else {
     for (let i = -2; i <= 2; i++) g.add(mesh(new THREE.CylinderGeometry(0.2, 0.22, 2.6 + (i % 2) * 0.2, 7), barkMat, i * 0.42, 1.3, 0));
     g.add(mesh(new THREE.BoxGeometry(2.3, 0.15, 0.12), barkMat, 0, 1.7, 0.22));
@@ -470,13 +485,13 @@ function handle(m) {
     case 'res': {
       const r = resData.get(m.r.id); if (!r) break;
       Object.assign(r, m.r); refreshRes(r.id);
-      if (m.r.gone) burst(r.x, height(r.x, r.z) + 1.5, r.z, r.type === 'tree' ? 0x6b4423 : 0x888888, 16);
+      if (m.r.gone) burst(r.x, height(r.x, r.z) + 1.5, r.z, ({ tree: 0x6b4423, rock: 0x888888, fern: 0x5f8f3a })[r.type], 16);
       break;
     }
     case 'chop': {
       const r = resData.get(m.id); if (!r) break;
       shaking.set(m.id, 0.25);
-      burst(r.x, height(r.x, r.z) + 1.2, r.z, r.type === 'tree' ? 0x8b5a2b : 0x999999, 5, 3);
+      burst(r.x, height(r.x, r.z) + 1.2, r.z, ({ tree: 0x8b5a2b, rock: 0x999999, fern: 0x6fa045 })[r.type], 5, 3);
       break;
     }
     case 'build': addBuild(m.b); break;
@@ -544,20 +559,20 @@ function updateHud(p) {
   $('wetbar').style.width = p.wet + '%';
   $('sickbar').style.width = p.sick + '%';
   $('status').textContent = p.warmth <= 0 ? 'FREEZING TO DEATH' : p.sick > 70 ? 'Gravely ill' : p.sick > 40 ? 'Feverish' : p.warmth < 35 ? 'Shivering' : p.wet > 60 ? 'Soaked' : '';
-  $('wood').textContent = p.wood; $('stone').textContent = p.stone; $('kills').textContent = p.kills;
-  $('gear').textContent = [p.sword ? 'Iron Sword' : 'Hand Axe', p.armor ? 'Stone Armour' : null].filter(Boolean).join(' · ');
+  $('wood').textContent = p.wood; $('stone').textContent = p.stone; $('fibre').textContent = p.fibre; $('kills').textContent = p.kills;
+  $('gear').textContent = [p.sword ? 'Iron Sword' : 'Hand Axe', p.axe ? 'Felling Axe' : null, p.armor ? 'Stone Armour' : null, p.camp ? '⛺ Camp made' : null].filter(Boolean).join(' · ');
   $('dead').style.display = p.dead ? 'flex' : 'none';
   document.querySelectorAll('#crafts button').forEach(b => {
     const r = RECIPES[b.dataset.item];
-    const owned = (b.dataset.item === 'sword' && p.sword) || (b.dataset.item === 'armor' && p.armor);
-    b.classList.toggle('off', owned || p.wood < r.wood || p.stone < r.stone);
+    const owned = p[b.dataset.item] === true;
+    b.classList.toggle('off', owned || p.wood < r.wood || p.stone < r.stone || p.fibre < r.fibre);
   });
   $('roster').innerHTML = '<b>Survivors</b><br>' + lastState.players.map(q =>
     `${q.dead ? '☠' : '●'} ${q.name.replace(/[<>&]/g, '')} — ${q.kills}`).join('<br>');
 }
 function buildCraftPanel() {
   $('crafts').innerHTML = '<b style="font-size:14px">Crafting</b>' + Object.entries(RECIPES).map(([k, r], i) =>
-    `<button data-item="${k}"><b>${i + 1}</b> ${r.label}<br><span style="opacity:.7">🪵 ${r.wood} 🪨 ${r.stone}</span></button>`).join('');
+    `<button data-item="${k}"><b>${i + 1}</b> ${r.label}<br><span style="opacity:.7">🪵 ${r.wood} 🪨 ${r.stone} 🌿 ${r.fibre}</span></button>`).join('');
   $('crafts').querySelectorAll('button').forEach(b => b.onclick = () => send({ t: 'craft', item: b.dataset.item }));
 }
 function log(text) {
@@ -586,7 +601,7 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => keys[e.code] = false);
 renderer.domElement.addEventListener('mousedown', e => {
   if (!myId) return;
-  if (document.pointerLockElement !== renderer.domElement) { renderer.domElement.requestPointerLock(); $('hint').style.display = 'none'; return; }
+  if (document.pointerLockElement !== renderer.domElement) { try { renderer.domElement.requestPointerLock()?.catch?.(() => {}); } catch {} $('hint').style.display = 'none'; return; }
   if (e.button === 0) send({ t: 'attack' });
 });
 addEventListener('mousemove', e => {
@@ -598,7 +613,7 @@ addEventListener('mousemove', e => {
 // ---------- collision ----------
 function blocked(x, z) {
   for (const r of resData.values()) {
-    if (r.gone || Math.abs(r.x - x) > 3 || Math.abs(r.z - z) > 3) continue;
+    if (r.gone || r.type === 'fern' || Math.abs(r.x - x) > 3 || Math.abs(r.z - z) > 3) continue;
     const rad = (r.type === 'tree' ? 0.5 : 1.0) * r.s;
     if (Math.hypot(r.x - x, r.z - z) < rad + 0.35) return true;
   }

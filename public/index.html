@@ -60,7 +60,7 @@
   <div class="keys">
     <b>WASD</b> move · <b>Shift</b> sprint · <b>Mouse</b> look (click to lock)<br>
     <b>Left click / Space</b> attack or chop trees and rocks<br>
-    <b>1</b> sword · <b>2</b> armour · <b>3</b> campfire · <b>4</b> wall · <b>Enter</b> chat<br>Rain soaks you, cold makes you ill. Campfires warm and dry you; walls shelter you from storms.
+    <b>1</b> axe · <b>2</b> sword · <b>3</b> armour · <b>4</b> campfire · <b>5</b> wall · <b>6</b> shelter · <b>Enter</b> chat<br>Rain soaks you, cold makes you ill. Chop ferns for fibre. Make camp: build a campfire and a shelter together. Campfires warm and dry you; a shelter keeps the weather off.
   </div>
 </div></div>
 
@@ -77,13 +77,13 @@
     <div class="lbl"><span>🔥 Warmth</span><span id="status"></span></div><div class="mini"><div id="warmbar" style="width:100%;background:linear-gradient(90deg,#5dade2,#f5b041)"></div></div>
     <div class="lbl"><span>💧 Wetness</span></div><div class="mini"><div id="wetbar" style="width:0;background:#3498db"></div></div>
     <div class="lbl"><span>🤒 Illness</span></div><div class="mini"><div id="sickbar" style="width:0;background:#7dcea0"></div></div>
-    <div class="row"><span>🪵 <b id="wood">0</b></span><span>🪨 <b id="stone">0</b></span><span>💀 <b id="kills">0</b></span></div>
+    <div class="row"><span>🪵 <b id="wood">0</b></span><span>🪨 <b id="stone">0</b></span><span>🌿 <b id="fibre">0</b></span><span>💀 <b id="kills">0</b></span></div>
     <div class="row" style="margin-top:6px;font-size:13px;opacity:.8"><span id="gear">Bare hands</span></div>
   </div>
   <div id="crafts" class="panel craft"></div>
   <input id="chat" maxlength="120" placeholder="Say something…">
   <div id="dead">You were slain…</div>
-  <div id="hint">Click the game to look around · chop trees for wood, rocks for stone</div>
+  <div id="hint">Click the game to look around · chop trees for wood, rocks for stone, ferns for fibre</div>
 </div>
 
 <script type="module" src="game.js"></script>

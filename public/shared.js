@@ -49,11 +49,15 @@ export const MONSTERS = {
   ogre:   { hp: 600, speed: 4.5, dmg: 40, range: 4.2, cd: 2.4, aggro: 70, size: 3.6, xp: 15, boss: true },
 };
 
+// Costs in wood / stone / fibre. Fibre comes from ferns (idea from the Alderwild prototype).
 export const RECIPES = {
-  sword:    { wood: 6,  stone: 4,  label: 'Iron Sword (+damage)' },
-  armor:    { wood: 2,  stone: 12, label: 'Stone Armor (+health, warmth)' },
-  campfire: { wood: 10, stone: 4,  label: 'Campfire (warms, dries, heals)' },
-  wall:     { wood: 6,  stone: 0,  label: 'Wooden Wall (blocks, shelters)' },
+  axe:      { wood: 2,  stone: 2,  fibre: 1, label: 'Axe (+1 wood per chop)' },
+  sword:    { wood: 6,  stone: 4,  fibre: 1, label: 'Iron Sword (+damage)' },
+  armor:    { wood: 2,  stone: 12, fibre: 2, label: 'Stone Armor (+health, warmth)' },
+  campfire: { wood: 10, stone: 4,  fibre: 0, label: 'Campfire (warms, dries, heals)' },
+  wall:     { wood: 6,  stone: 0,  fibre: 0, label: 'Wooden Wall (blocks monsters)' },
+  shelter:  { wood: 7,  stone: 0,  fibre: 3, label: 'Shelter (keeps off rain, snow, sand)' },
 };
+export const YIELD = { tree: 'wood', rock: 'stone', fern: 'fibre' };
 
 export const DAY_LENGTH = 240; // seconds for a full day/night cycle
