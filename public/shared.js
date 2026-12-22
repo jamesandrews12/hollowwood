@@ -18,7 +18,7 @@ export function fbm(x, z, oct = 5) {
 }
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-export function height(x, z) {
+function baseHeight(x, z) {
   const d = Math.hypot(x, z);
   const hills = (fbm(x * 0.012, z * 0.012) - 0.5) * 26;
   const ridge = 1 - Math.abs(fbm(x * 0.007 + 40, z * 0.007 - 20, 4) * 2 - 1);
@@ -69,6 +69,87 @@ export function biome(x, z, h = height(x, z)) {
   if (vnoise(x / 180 + 45, z / 180) > 0.78 && wet > 0.5) return 'haunted';
   return 'ancient';
 }
+// ---------- The King's Road (from James's Timber Villages script): road, plots, bridge and castle ground ----------
+const sm = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+const mix = (a, b, t) => a + (b - a) * t;
+export const JUNCTION = -20, CASTLE_X = -108, CROFT_X = -48;
+// house plots: [x, side of the road (1 = north, -1 = south), house style]
+export const LOTS = [[18, 1, 0], [34, 1, 1], [-36, 1, 2], [17, -1, 3], [33, -1, 1], [-32, -1, 0]];
+export function roadZ(x) {
+  return sm((Math.abs(x) - 7) / 28) * sm((-x - 8) / 26) * (4 * Math.sin(x / 19) + 1.8 * Math.sin(x / 9)) + sm((x - 148) / 25) * 4 * Math.sin(x / 22);
+}
+export const BRIDGE = { mid: riverX(0), span: Math.ceil(riverWidth(0)) + 10, y: riverLevel(0) + 2.6 };
+const rawCache = new Map(), pathCache = new Map();
+const rawAt = t => { if (!rawCache.has(t)) rawCache.set(t, baseHeight(t, roadZ(t))); return rawCache.get(t); };
+const pathAt = t => { if (!pathCache.has(t)) pathCache.set(t, t === 0 ? roadProfile(JUNCTION) : baseHeight(JUNCTION, t)); return pathCache.get(t); };
+// height of the road surface along its length
+export function roadProfile(x) {
+  const d = Math.abs(x - BRIDGE.mid) - BRIDGE.span;
+  if (d < 0) return BRIDGE.y;
+  const a = Math.floor(x / 28) * 28;
+  return mix(BRIDGE.y, mix(rawAt(a), rawAt(a + 28), (x - a) / 28), sm(d / 34));
+}
+const PLOTS = LOTS.map(([X, f]) => ({ X, Z: roadZ(X) - f * 12, y: roadProfile(X) }));
+const CASTLE = { x: CASTLE_X, z: roadZ(CASTLE_X) - 21, y: roadProfile(CASTLE_X) }, CROFT = { x: CROFT_X, z: roadZ(CROFT_X) + 11, y: roadProfile(CROFT_X) };
+// distance to the nearest levelled plot and its height
+function pad(x, z) {
+  for (const p of PLOTS) {
+    if (Math.abs(x - p.X) > 11) continue;
+    const d = Math.max(Math.abs(x - p.X) - 5.3, Math.abs(z - p.Z) - 6.65);
+    if (d < 4.6) return [d * 1.53, p.y];
+  }
+  const c = Math.max(Math.abs(x - CASTLE.x), Math.abs(z - CASTLE.z)); if (c < 23) return [c - 15, CASTLE.y];
+  const k = Math.max(Math.abs(x - CROFT.x), Math.abs(z - CROFT.z)); if (k < 15) return [k - 8, CROFT.y];
+  return [Infinity, 0];
+}
+// true where nothing should grow: road, plots, castle drive and the forest track
+export function reserved(x, z, r = 0) {
+  if (z > 45 || z < -165) return false;
+  return Math.abs(z - roadZ(x)) < 3.35 + r || pad(x, z)[0] < r + 1 || (z >= -160 && z <= 4 && Math.abs(x - JUNCTION) < 3 + r)
+    || (Math.abs(x - CASTLE_X) < 4 + r && z < 8 && z > -24);
+}
+export const onBridge = (x, z) => Math.abs(z) <= 2.22 && Math.abs(x - BRIDGE.mid) <= BRIDGE.span + 1;
+export const roadDist = (x, z) => Math.min(Math.abs(z - roadZ(x)), z >= -160 && z <= 0 ? Math.abs(x - JUNCTION) : Infinity);
+export function height(x, z) {
+  let h = baseHeight(x, z);
+  if (Math.abs(z) < 55) {
+    const [d, y] = pad(x, z);
+    if (d < 7) h = mix(y, h, sm(d / 7));
+    const dz = Math.abs(z - roadZ(x));
+    if (dz < 9) h = mix(h, roadProfile(x), sm((Math.abs(x - BRIDGE.mid) - BRIDGE.span + 5) / 4) * (1 - sm((dz - 3) / 6)));
+  }
+  if (z <= 0 && z >= -160 && Math.abs(x - JUNCTION) < 7) {
+    const a = Math.min(-20, Math.floor(z / 20) * 20);
+    h = mix(h, mix(pathAt(a), pathAt(a + 20), (z - a) / 20), 1 - sm((Math.abs(x - JUNCTION) - 2) / 5));
+  }
+  return h;
+}
+// what you stand on: the bridge deck where there is one, otherwise the ground
+export const groundAt = (x, z) => onBridge(x, z) ? BRIDGE.y : height(x, z);
+
+// solid walls as flat rectangles [x0, z0, x1, z1], used by players and monsters alike
+export const SOLIDS = [];
+{
+  const box = (x, z, sx, sz) => SOLIDS.push([x - sx / 2, z - sz / 2, x + sx / 2, z + sz / 2]);
+  LOTS.forEach(([X, f, v], i) => {
+    const Z = PLOTS[i].Z, wide = v === 0 ? 4.55 : 3.82, deep = v === 1 ? 3.7 : 4.18;
+    box(X, Z, (wide - 0.52) * 2, (deep - 0.55) * 2);
+    if (v === 1 || v === 3) for (const k of [-1, 1]) box(X + k * wide, Z + f * (deep + 2.24), 0.3, 0.3);
+  });
+  for (const s of [-1, 1]) box(BRIDGE.mid, s * 2.13, BRIDGE.span * 2 + 2, 0.2);
+  const { x: cx, z: cz } = CASTLE;
+  for (const s of [-1, 1]) { box(cx + s * 7, cz + 12, 10, 1.1); box(cx + s * 12, cz, 1.1, 24); box(cx + s * 8, cz + 8, 7, 7); }
+  box(cx, cz - 12, 24, 1.1);
+  const { x: hx, z: hz } = CROFT;
+  for (const s of [-1, 1]) { box(hx + s * 3.5, hz - 3, 3, 0.5); box(hx + s * 5, hz, 0.5, 6); }
+  box(hx, hz + 3, 10, 0.5); box(hx - 3, hz + 1, 2, 1);
+}
+export function solidAt(x, z, r = 0.35) {
+  if (z > 40 || z < -45) return false;
+  for (const b of SOLIDS) if (x + r > b[0] && z + r > b[1] && x - r < b[2] && z - r < b[3]) return true;
+  return false;
+}
+
 export const BIOME_TREES = { ancient: 1.35, pine: 1.1, autumn: 1, haunted: 0.9, swamp: 0.5, grassland: 0.18, riverbank: 0, rock: 0.15, snow: 0, water: 0 };
 
 // ---------- weather ----------

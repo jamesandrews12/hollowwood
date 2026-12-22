@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { HALF, MONSTERS, RECIPES, YIELD, DAY_LENGTH, WEATHERS, WATER, height, waterAt, biome, BIOME_TREES } from './public/shared.js';
+import { HALF, MONSTERS, RECIPES, YIELD, DAY_LENGTH, WEATHERS, WATER, height, waterAt, biome, BIOME_TREES, reserved, solidAt, groundAt } from './public/shared.js';
 
 const PORT = process.env.PORT || 3000;
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
@@ -55,7 +55,7 @@ const isNight = () => { const t = (clock % DAY_LENGTH) / DAY_LENGTH; return t > 
 function spawnResources() {
   for (let i = 0; i < 2600 && resources.size < 1100; i++) {
     const x = rand(-HALF + 30, HALF - 30), z = rand(-HALF + 30, HALF - 30);
-    if (Math.hypot(x, z) < 14) continue;
+    if (Math.hypot(x, z) < 14 || reserved(x, z, 1.5)) continue;
     const h = height(x, z);
     if (h < waterAt(x, z) + 0.6) continue;
     const slope = Math.abs(height(x + 1, z) - h) + Math.abs(height(x, z + 1) - h);
@@ -219,6 +219,7 @@ function spawnMonster(type, near) {
   const a = rand(0, Math.PI * 2), r = rand(55, 85);
   const x = clampW(near.x + Math.cos(a) * r), z = clampW(near.z + Math.sin(a) * r);
   for (const b of builds.values()) if (b.type === 'campfire' && Math.hypot(b.x - x, b.z - z) < 14) return;
+  if (solidAt(x, z, 2)) return;
   const id = nextId++;
   const def = MONSTERS[type];
   monsters.set(id, { id, type, x, z, ry: 0, hp: def.hp, maxHp: def.hp, cd: 0, target: 0,
@@ -351,7 +352,18 @@ function tick(dt) {
       if (d < 9 && !def.boss) { mx += (m.x - f.x) / d * 2; mz += (m.z - f.z) / d * 2; }
     }
     const len = Math.hypot(mx, mz);
-    if (len > 0) { m.x += mx / len * speed * dt; m.z += mz / len * speed * dt; }
+    if (len > 0) {
+      // houses and walls are solid: try straight on, then feel a way round (keeping to one side)
+      const rad = 0.35 + def.size * 0.3, stuck = solidAt(m.x, m.z, rad), a0 = Math.atan2(mx, mz), step = speed * dt;
+      m.side ??= Math.random() < 0.5 ? 1 : -1;
+      if (m.sideT > 0) m.sideT -= dt;
+      for (const turn of [0, 0.6, 1.2, 1.7, 2.3, -0.6, -1.2, -1.7, -2.3]) {
+        const a = a0 + turn * m.side, nx = m.x + Math.sin(a) * step, nz = m.z + Math.cos(a) * step;
+        if (!stuck && solidAt(nx, nz, rad)) continue;
+        if (turn < 0 && !(m.sideT > 0)) { m.side = -m.side; m.sideT = 3; }
+        m.x = nx; m.z = nz; break;
+      }
+    }
     // walls block and get damaged
     for (const w of walls) {
       const d = Math.hypot(m.x - w.x, m.z - w.z), r = 2.2 + def.size * 0.4;
@@ -393,7 +405,7 @@ function tick(dt) {
     const nearFire = fires.some(f => Math.hypot(f.x - p.x, f.z - p.z) < 7);
     const underRoof = shelters.some(s => Math.hypot(s.x - p.x, s.z - p.z) < 2.6);
     const sheltered = underRoof || walls.some(w => Math.hypot(w.x - p.x, w.z - p.z) < 4);
-    const inWater = height(p.x, p.z) < waterAt(p.x, p.z);
+    const inWater = groundAt(p.x, p.z) < waterAt(p.x, p.z);
     // wetness
     p.wet += (nearFire ? -15 : inWater ? 25 : underRoof ? Math.min(-2, wx('wet')) : wx('wet') * (sheltered ? 0.4 : 1)) * dt;
     p.wet = Math.max(0, Math.min(100, p.wet));

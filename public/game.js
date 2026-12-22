@@ -8,7 +8,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
-import { HALF, WORLD, WATER, height, fbm, MONSTERS, RECIPES, DAY_LENGTH, WEATHERS, waterAt, biome, riverX, riverWidth, riverLevel, riverDist } from './shared.js';
+import { HALF, WORLD, WATER, height, fbm, MONSTERS, RECIPES, DAY_LENGTH, WEATHERS, waterAt, biome, riverX, riverWidth, riverLevel, riverDist, reserved, roadDist, onBridge, groundAt, solidAt } from './shared.js';
+import { buildKingsRoad, updateKingsRoad, treeSet } from './kingsroad.js';
 
 const $ = id => document.getElementById(id);
 const HIGH = (() => { try { return localStorage.getItem('hw-quality') !== 'low'; } catch { return true; } })();
@@ -176,7 +177,7 @@ const BIOME_TINT = {
   geo.computeVertexNormals();
   const nrm = geo.attributes.normal, colors = [], rockA = [], snowA = [];
   // vertex colours now only tint the photo texture: mossy green, bare earth, dark mud
-  const moss = new THREE.Color(0.62, 0.78, 0.5), earth = new THREE.Color(1, 0.95, 0.88), mud = new THREE.Color(0.45, 0.4, 0.34), c = new THREE.Color();
+  const moss = new THREE.Color(0.62, 0.78, 0.5), earth = new THREE.Color(1, 0.95, 0.88), mud = new THREE.Color(0.45, 0.4, 0.34), dirt = new THREE.Color(1.1, 0.82, 0.56), c = new THREE.Color();
   const S = THREE.MathUtils.smoothstep;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), ny = nrm.getY(i);
@@ -189,6 +190,9 @@ const BIOME_TINT = {
     if (y < wl + 1.2) c.lerp(mud, THREE.MathUtils.clamp((wl + 1.2 - y) / 1.2, 0, 1));
     const rk = Math.min(1, S(1 - ny, 0.12, 0.3) + S(y, 26, 36) * 0.8);
     c.lerp(new THREE.Color(0.95, 0.95, 0.92), rk);
+    // packed dirt on the King's Road and the forest track
+    const rd = 1 - S(roadDist(x, z) - fbm(x * 0.33, z * 0.33, 2), 1.4, 3.1);
+    if (rd > 0 && !onBridge(x, z)) c.lerp(dirt, rd * 0.94);
     colors.push(c.r, c.g, c.b);
     rockA.push(rk);
     snowA.push(S(y, 44, 54) * S(ny, 0.6, 0.85));
@@ -200,6 +204,7 @@ const BIOME_TINT = {
   ground.receiveShadow = true;
   scene.add(ground);
 }
+buildKingsRoad(scene);
 // lakes
 const tmpMat4 = new THREE.Matrix4();
 const waterMat = new THREE.MeshStandardMaterial({ color: 0x1a3540, roughness: 0.08, metalness: 0.55, normalMap: waterNormal, normalScale: new THREE.Vector2(0.6, 0.6), transparent: true, opacity: 0.88 });
@@ -234,7 +239,7 @@ const puddleMat = new THREE.MeshStandardMaterial({ color: 0x2a3036, roughness: 0
 const puddleSpots = [];
 for (let x = -HALF + 40; x < HALF - 40; x += 5) for (let z = -HALF + 40; z < HALF - 40; z += 5) {
   const h = height(x, z);
-  if (h < waterAt(x, z) + 0.4 || h > 25 || Math.hypot(x, z) < 6 || fbm(x * 0.3, z * 0.3, 2) > 0.42) continue;
+  if (h < waterAt(x, z) + 0.4 || h > 25 || Math.hypot(x, z) < 6 || reserved(x, z, 1) || fbm(x * 0.3, z * 0.3, 2) > 0.42) continue;
   if (h < height(x + 3, z) && h < height(x - 3, z) && h < height(x, z + 3) && h < height(x, z - 3)) puddleSpots.push({ x, z, y: h + 0.06, r: 1 + Math.random() * 2.4 });
 }
 const puddles = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2), puddleMat, Math.max(1, puddleSpots.length));
@@ -545,7 +550,9 @@ const pineMat = new THREE.MeshStandardMaterial({ color: 0x263f26, roughness: 0.9
 const oakMat = new THREE.MeshStandardMaterial({ color: 0x4a6a2c, roughness: 0.95, map: pineMat.map });
 const rockMat = new THREE.MeshStandardMaterial({ map: rockPhoto, normalMap: rockNrm, normalScale: new THREE.Vector2(1.5, 1.5), roughness: 0.9 });
 function inst(geo, mat) { const m = new THREE.InstancedMesh(geo, mat, MAX_RES); m.count = 0; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); return m; }
-const IM = { pineT: inst(pineTrunkGeo, barkMat), pineF: inst(pineFoliageGeo, pineMat), oakT: inst(oakTrunkGeo, barkMat), oakF: inst(oakFoliageGeo, oakMat), rock: inst(rockGeo, rockMat), fern: inst(fernGeo, fernMat) };
+const SPRUCE = treeSet('spruce'), SCOTS = treeSet('pine'), BIRCH = treeSet('birch');
+const IM = { pineT: inst(SPRUCE.trunk, SPRUCE.bark), pineF: inst(SPRUCE.leaf, SPRUCE.mat), scotsT: inst(SCOTS.trunk, SCOTS.bark), scotsF: inst(SCOTS.leaf, SCOTS.mat),
+  oakT: inst(BIRCH.trunk, BIRCH.bark), oakF: inst(BIRCH.leaf, BIRCH.mat), rock: inst(rockGeo, rockMat), fern: inst(fernGeo, fernMat) };
 const resData = new Map(), resSlots = new Map();
 const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpS = new THREE.Vector3(), tmpP = new THREE.Vector3(), tmpC = new THREE.Color();
 function resMatrix(r, extraTilt = 0) {
@@ -555,12 +562,13 @@ function resMatrix(r, extraTilt = 0) {
 }
 function addRes(r) {
   resData.set(r.id, r);
-  const keys = r.type === 'rock' ? ['rock'] : r.type === 'fern' ? ['fern'] : (r.id % 3 === 0 ? ['oakT', 'oakF'] : ['pineT', 'pineF']);
+  const keys = r.type === 'rock' ? ['rock'] : r.type === 'fern' ? ['fern'] : (r.id % 3 === 0 ? ['oakT', 'oakF'] : r.id % 3 === 1 ? ['pineT', 'pineF'] : ['scotsT', 'scotsF']);
   const slot = { keys, idx: [] };
   for (const k of keys) {
     const im = IM[k], i = im.count++;
     im.setMatrixAt(i, resMatrix(r));
     if (scanned[k]) tmpC.setScalar(0.85 + (r.id % 7) / 50); else tmpC.setHSL(k === 'rock' ? 0 : k === 'fern' ? 0.26 + (r.id % 5) * 0.015 : 0.28 + (r.id % 7) * 0.012, k === 'rock' ? 0 : 0.25, k.endsWith('F') || k === 'fern' ? 0.75 + (r.id % 5) * 0.06 : 0.85 + (r.id % 4) * 0.05);
+    if (k.endsWith('T')) tmpC.set(k === 'oakT' ? 0xfff8eb : k === 'pineT' ? 0x796859 : 0xa16e50);
     if (k.endsWith('F')) { // V3 biome foliage: autumn golds and reds, grim haunted woods, dark highland pines
       const b = biome(r.x, r.z);
       if (b === 'autumn' && k === 'oakF') tmpC.setHSL(0.04 + (r.id % 5) * 0.02, 0.6, 0.55 + (r.id % 3) * 0.06);
@@ -625,7 +633,7 @@ loadScan('fern_02', m => {
   let seed = 9173; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const spots = n => { const out = []; for (let i = 0; i < n * 20 && out.length < n; i++) {
     const x = (rnd() * 2 - 1) * (HALF - 30), z = (rnd() * 2 - 1) * (HALF - 30), h = height(x, z);
-    if (h < waterAt(x, z) + 0.6 || h > 30 || Math.hypot(x, z) < 12) continue;
+    if (h < waterAt(x, z) + 0.6 || h > 30 || Math.hypot(x, z) < 12 || reserved(x, z, 2)) continue;
     if (Math.abs(height(x + 1.5, z) - h) > 0.7 || fbm(x * 0.02 + 7, z * 0.02, 2) < 0.45) continue;
     out.push({ x, z, h, r: rnd() * 6.28, s: 0.8 + rnd() * 0.5 }); } return out; };
   const place = (name, n, width) => loadScan(name, m => {
@@ -673,7 +681,7 @@ function placeUnder(cx, cz) {
   for (let i = 0; i < (UNDER + PEBBLES) * 3 && (nf < UNDER || np < PEBBLES); i++) {
     const x = cx + (Math.random() * 2 - 1) * GRASS_R, z = cz + (Math.random() * 2 - 1) * GRASS_R;
     const h = height(x, z);
-    if (h < waterAt(x, z) + 0.3 || h > 34) continue;
+    if (h < waterAt(x, z) + 0.3 || h > 34 || reserved(x, z, -0.6)) continue;
     const steep = Math.abs(height(x + 0.8, z) - h) > 0.55;
     if (!steep && nf < UNDER && fbm(x * 0.07 + 30, z * 0.07, 2) > 0.5) {
       const s = 0.6 + Math.random() * 0.7;
@@ -699,7 +707,7 @@ function placeGrass(cx, cz) {
   for (let i = 0; i < GRASS * 1.6 && n < GRASS; i++) {
     const x = cx + (Math.random() * 2 - 1) * GRASS_R, z = cz + (Math.random() * 2 - 1) * GRASS_R;
     const h = height(x, z);
-    if (h < waterAt(x, z) + 0.5 || h > 30) continue;
+    if (h < waterAt(x, z) + 0.5 || h > 30 || reserved(x, z, -0.6)) continue;
     if (Math.abs(height(x + 0.8, z) - h) > 0.55) continue;
     const dens = fbm(x * 0.04, z * 0.04, 3); if (dens < 0.38) continue;
     e.set((Math.random() - 0.5) * 0.4, Math.random() * Math.PI, (Math.random() - 0.5) * 0.4);
@@ -1030,6 +1038,8 @@ function blocked(x, z) {
     if (Math.hypot(r.x - x, r.z - z) < rad + 0.35) return true;
   }
   for (const b of buildData.values()) if (b.type === 'wall' && Math.hypot(b.x - x, b.z - z) < 1.6) return true;
+  // houses, castle walls and bridge rails (if you are somehow inside one, let you walk out)
+  if (solidAt(x, z) && !solidAt(myState.x, myState.z)) return true;
   return false;
 }
 
@@ -1076,6 +1086,7 @@ function lighting(dt, now) {
   if (boltT > 0) { boltT -= dt; flashLight.intensity = boltT > 0.2 ? 4 : boltT > 0.1 ? 0.5 : boltT > 0 ? 3 : 0; if (boltT <= 0 && boltMesh) { scene.remove(boltMesh); boltMesh = null; flashLight.intensity = 0; } }
   // wet ground: puddles fill, surfaces get glossy, grass bends in wind
   const raining = W('rain'), snowing = W('snow');
+  updateKingsRoad(dt, 1 - dayness * (1 - dark * 0.6));
   groundWet = THREE.MathUtils.clamp(groundWet + (raining > 0.2 ? raining * 0.05 : -0.012) * dt * 4, 0, 1);
   updatePuddles();
   terrainMat.roughness = 0.95 - groundWet * 0.45;
@@ -1146,11 +1157,11 @@ function useStamina(n) { if (mv.exhausted || mv.stamina < n) return false; mv.st
 function selfHurt(amount, cause) { if (amount > 0) send({ t: 'selfhurt', amount, cause }); }
 // find a ledge ahead: rise between minRise and maxRise with a fairly flat top
 function findLedge(minRise, maxRise, dists) {
-  const fxd = Math.sin(myState.ry), fzd = Math.cos(myState.ry), h0 = height(myState.x, myState.z) + mv.yOff;
+  const fxd = Math.sin(myState.ry), fzd = Math.cos(myState.ry), h0 = groundAt(myState.x, myState.z) + mv.yOff;
   for (const d of dists) {
-    const nx = myState.x + fxd * d, nz = myState.z + fzd * d, lh = height(nx, nz), rise = lh - h0;
+    const nx = myState.x + fxd * d, nz = myState.z + fzd * d, lh = groundAt(nx, nz), rise = lh - h0;
     if (rise < minRise || rise > maxRise || blocked(nx, nz)) continue;
-    if (Math.abs(height(nx + 0.5, nz) - lh) + Math.abs(height(nx, nz + 0.5) - lh) > 0.6) continue;
+    if (Math.abs(groundAt(nx + 0.5, nz) - lh) + Math.abs(groundAt(nx, nz + 0.5) - lh) > 0.6) continue;
     return { sx: myState.x, sz: myState.z, sy: h0, tx: nx, tz: nz, ty: lh + 0.02 };
   }
   return null;
@@ -1163,7 +1174,7 @@ function updateMovement(dt, now) {
   let fx = 0, fz = 0;
   const free = !chatting && !$('pack').classList.contains('open');
   if (free) { if (keys.KeyW) fz += 1; if (keys.KeyS) fz -= 1; if (keys.KeyA) fx += 1; if (keys.KeyD) fx -= 1; }
-  const ground = height(myState.x, myState.z);
+  const ground = groundAt(myState.x, myState.z);
   const WL = waterAt(myState.x, myState.z), depth = WL - ground;
   const lim = HALF - 30;
   for (const t of ['slideT', 'slideCd', 'dodgeT', 'dodgeCd', 'rollT', 'rollWindow', 'jumpBuf', 'regenDelay']) mv[t] = Math.max(0, mv[t] - dt);
@@ -1178,7 +1189,7 @@ function updateMovement(dt, now) {
     const sm = v => v * v * (3 - 2 * v);
     const up = sm(Math.min(1, c.t / 0.6)), over = sm(Math.max(0, Math.min(1, (c.t - 0.45) / 0.5)));
     myState.x = c.sx + (c.tx - c.sx) * over; myState.z = c.sz + (c.tz - c.sz) * over;
-    mv.yOff = (c.sy + (c.ty - c.sy) * up) - height(myState.x, myState.z);
+    mv.yOff = (c.sy + (c.ty - c.sy) * up) - groundAt(myState.x, myState.z);
     if (c.t >= 1) { mv.climb = null; mv.yOff = 0; mv.vy = 0; mv.grounded = true; }
     return true;
   }
@@ -1235,14 +1246,14 @@ function updateMovement(dt, now) {
   const dx = mv.vx * dt, dz = mv.vz * dt;
   moving = Math.hypot(mv.vx, mv.vz) > 0.2;
   const prevFeet = ground + mv.yOff;
-  const climbable = (nx, nz) => !mv.grounded || mv.swimming || height(nx, nz) - ground < 0.9 * Math.max(Math.hypot(dx, dz), 0.12) * 4 || height(nx, nz) < ground;
+  const climbable = (nx, nz) => !mv.grounded || mv.swimming || groundAt(nx, nz) - ground < 0.9 * Math.max(Math.hypot(dx, dz), 0.12) * 4 || groundAt(nx, nz) < ground;
   if (!blocked(myState.x + dx, myState.z) && climbable(myState.x + dx, myState.z)) myState.x = Math.max(-lim, Math.min(lim, myState.x + dx)); else mv.vx = 0;
   if (!blocked(myState.x, myState.z + dz) && climbable(myState.x, myState.z + dz)) myState.z = Math.max(-lim, Math.min(lim, myState.z + dz)); else mv.vz = 0;
   if (mv.slideT <= 0 && mv.dodgeT <= 0) {
     if (fx || fz) myState.ry = lerpAngle(myState.ry, Math.atan2(mv.vx, mv.vz), Math.min(1, dt * 12));
     else if (document.pointerLockElement) myState.ry = lerpAngle(myState.ry, yaw, Math.min(1, dt * 8));
   }
-  const g2 = height(myState.x, myState.z);
+  const g2 = groundAt(myState.x, myState.z);
 
   if (mv.swimming) {
     // float near the surface; Space up, C down
@@ -1297,7 +1308,7 @@ function frame(now) {
     // sandstorms shove you around
     const push = W('sand') * 1.6 * dt;
     if (push > 0 && !blocked(myState.x + Math.cos(weather.wind) * push, myState.z + Math.sin(weather.wind) * push)) { myState.x += Math.cos(weather.wind) * push; myState.z += Math.sin(weather.wind) * push; }
-    const py = height(myState.x, myState.z) + mv.yOff;
+    const py = groundAt(myState.x, myState.z) + mv.yOff;
     me.position.set(myState.x, py, myState.z);
     me.rotation.y = myState.ry;
     me.scale.set(1, mv.h, 1);
@@ -1322,11 +1333,16 @@ function frame(now) {
   }
 
   // camera follows behind, never below ground
-  const cx = myState.x, cz = myState.z, cy = me ? me.position.y : height(cx, cz);
-  const camD = 9 - (1 - mv.h) * 3;
+  const cx = myState.x, cz = myState.z, cy = me ? me.position.y : groundAt(cx, cz);
+  let camD = 9 - (1 - mv.h) * 3;
+  // pull the camera in when a house or castle wall is behind you
+  if (!solidAt(cx, cz)) for (let d = 1; d < camD; d += 0.5) {
+    const h = d * Math.cos(pitch), x = cx - Math.sin(yaw) * h, z = cz - Math.cos(yaw) * h;
+    if (!onBridge(x, z) && Math.abs(z) > 3 && Math.sin(pitch) * d < 7 && solidAt(x, z, 0.8)) { camD = Math.max(1.2, d - 0.5); break; }
+  }
   const bobY = Math.sin(mv.bob) * 0.09 * mv.bobAmt, bobX = Math.cos(mv.bob * 0.5) * 0.045 * mv.bobAmt;
   camera.position.set(cx - Math.sin(yaw) * Math.cos(pitch) * camD, cy + 2 + Math.sin(pitch) * camD, cz - Math.cos(yaw) * Math.cos(pitch) * camD);
-  camera.position.y = Math.max(camera.position.y, height(camera.position.x, camera.position.z) + 0.6, waterAt(camera.position.x, camera.position.z) + 0.3);
+  camera.position.y = Math.max(camera.position.y, groundAt(camera.position.x, camera.position.z) + 0.6, waterAt(camera.position.x, camera.position.z) + 0.3);
   const side = bobX + mv.lean * 1.2;
   camera.position.y += bobY - mv.impact; camera.position.x -= side * Math.cos(yaw); camera.position.z += side * Math.sin(yaw);
   const lookUp = Math.max(0, -pitch) * 14; // looking up tilts the view towards the treetops and sky
@@ -1338,13 +1354,13 @@ function frame(now) {
   const k = Math.min(1, dt * 10);
   for (const o of others.values()) {
     o.x += (o.tx - o.x) * k; o.z += (o.tz - o.z) * k; o.ry = lerpAngle(o.ry, o.tr, k);
-    o.mesh.position.set(o.x, Math.max(height(o.x, o.z), waterAt(o.x, o.z) - 1.1), o.z); o.mesh.rotation.y = o.ry;
+    o.mesh.position.set(o.x, Math.max(groundAt(o.x, o.z), waterAt(o.x, o.z) - 1.1), o.z); o.mesh.rotation.y = o.ry;
     animateBody(o.mesh, o.anim, dt);
   }
   for (const o of mons.values()) {
     o.x += (o.tx - o.x) * k; o.z += (o.tz - o.z) * k; o.ry = lerpAngle(o.ry, o.tr, k);
     const u = o.mesh.userData;
-    let y = height(o.x, o.z);
+    let y = groundAt(o.x, o.z);
     if (u.parts.float) y += 0.4 + Math.sin(now / 300 + o.x) * 0.2;
     u.walk = (u.walk || 0) + dt * (o.anim ? 12 : 0);
     u.parts.legs.forEach((l, i) => l.rotation.x = o.anim ? Math.sin(u.walk + i * Math.PI) * 0.6 : 0);
@@ -1387,7 +1403,7 @@ function frame(now) {
   }
   for (const o of boltMeshes.values()) {
     o.x += (o.tx - o.x) * k; o.z += (o.tz - o.z) * k;
-    o.mesh.position.set(o.x, height(o.x, o.z) + 1.4, o.z);
+    o.mesh.position.set(o.x, groundAt(o.x, o.z) + 1.4, o.z);
   }
   for (const [id, t] of shaking) {
     const nt = t - dt;
