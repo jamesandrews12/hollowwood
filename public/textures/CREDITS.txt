@@ -1,0 +1,4 @@
+Textures from Poly Haven (https://polyhaven.com), licensed CC0 (public domain):
+- forrest_ground_01 (ground)
+- rock_face (cliffs and rocks)
+- bark_brown_02 (tree bark)

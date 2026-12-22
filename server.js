@@ -9,7 +9,7 @@ import { HALF, MONSTERS, RECIPES, YIELD, DAY_LENGTH, WEATHERS, WATER, height } f
 
 const PORT = process.env.PORT || 3000;
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg', '.png': 'image/png' };
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
@@ -105,6 +105,9 @@ wss.on('connection', ws => {
       // testing aid, only when the server is started with HW_DEBUG=1
       if (process.env.HW_DEBUG && text.startsWith('/weather ') && WEATHERS[text.slice(9)]) {
         weather.prev = weather.type; weather.type = text.slice(9); weather.blend = 0.99; weather.timer = 300; return;
+      }
+      if (process.env.HW_DEBUG && /^\/time \d+$/.test(text)) { // hour of day, 0-23
+        clock = (day - 1) * DAY_LENGTH + (((+text.slice(6) - 6 + 24) % 24) / 24) * DAY_LENGTH; return;
       }
       if (text) broadcast({ t: 'msg', text: `${me.name}: ${text}` });
     }

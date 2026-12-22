@@ -26,7 +26,10 @@ export function height(x, z) {
   const mountains = Math.pow(ridge, 2.2) * 75 * mask;
   const detail = (fbm(x * 0.08, z * 0.08, 3) - 0.5) * 2.2;
   const border = smooth(HALF - 35, HALF, Math.max(Math.abs(x), Math.abs(z))) * 60;
-  return (hills + mountains + detail) * smooth(14, 48, d) + border;
+  // rock shelves: noise thresholds give sudden steps, i.e. cliff walls around clearings
+  const c = fbm(x * 0.018 + 100, z * 0.018 - 60, 4);
+  const cliffs = (smooth(0.54, 0.575, c) * 9 + smooth(0.62, 0.65, c) * 8) * smooth(30, 70, d);
+  return (hills + mountains + detail + cliffs) * smooth(14, 48, d) + border;
 }
 
 // ---------- weather ----------

@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { HALF, WORLD, WATER, height, fbm, MONSTERS, RECIPES, DAY_LENGTH, WEATHERS } from './shared.js';
 
 const $ = id => document.getElementById(id);
@@ -18,7 +23,7 @@ document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x9fc3dd, 0.005);
 const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.1, 900);
-addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); });
 
 const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x3a3020, 0.7);
 scene.add(hemi);
@@ -32,6 +37,34 @@ const torch = new THREE.PointLight(0xffa040, 0, 24, 1.6);
 scene.add(torch);
 const flashLight = new THREE.AmbientLight(0xdfe8ff, 0);
 scene.add(flashLight);
+
+// ---------- post-processing: ambient occlusion + film-like colour grade ----------
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+if (HIGH) {
+  const ao = new GTAOPass(scene, camera, innerWidth, innerHeight);
+  ao.blendIntensity = 0.65;
+  ao.updateGtaoMaterial({ radius: 0.5, distanceExponent: 1.4, thickness: 1, scale: 1 });
+  composer.addPass(ao);
+}
+composer.addPass(new OutputPass());
+const grade = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uSat: { value: 0.68 }, uVig: { value: 0.6 }, uContrast: { value: 1.14 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uSat; uniform float uVig; uniform float uContrast; varying vec2 vUv;
+    void main(){
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      float l = dot(c, vec3(0.299, 0.587, 0.114));
+      c = mix(vec3(l), c, uSat);                       // muted, washed-out colour
+      c = (c - 0.5) * uContrast + 0.5;                 // deeper shadows, brighter highlights
+      c += vec3(-0.012, 0.004, -0.018) * (1.0 - l);    // cool green-grey shadows
+      c *= mix(vec3(1.0), vec3(1.04, 1.0, 0.93), l);   // warm highlights
+      float d = distance(vUv, vec2(0.5));
+      c *= 1.0 - uVig * smoothstep(0.32, 0.85, d);     // dark vignette
+      gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+    }`,
+});
+composer.addPass(grade);
 
 // ---------- procedural textures ----------
 function canvasTex(size, draw, repeat = 1) {
@@ -79,6 +112,19 @@ const waterNormal = (() => {
   const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(40, 40); return t;
 })();
 
+// photo textures: CC0 from Poly Haven (polyhaven.com), see textures/CREDITS.txt
+const loader = new THREE.TextureLoader();
+function photo(name, color, rx = 1, ry = rx) {
+  const t = loader.load(`textures/${name}.jpg`);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); t.anisotropy = 8;
+  if (color) t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const GROUND_REP = WORLD / 7;
+const groundPhoto = photo('forrest_ground_01_Diffuse', true, GROUND_REP), groundNrm = photo('forrest_ground_01_nor_gl', false, GROUND_REP);
+const rockPhoto = photo('rock_face_Diffuse', true), rockNrm = photo('rock_face_nor_gl', false);
+const barkPhoto = photo('bark_brown_02_Diffuse', true, 1, 3), barkNrm = photo('bark_brown_02_nor_gl', false, 1, 3);
+
 // ---------- sky ----------
 const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false,
@@ -98,27 +144,45 @@ scene.add(stars);
 
 // ---------- terrain ----------
 const SEG = HIGH ? 320 : 180;
-const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: groundTex, roughness: 0.95, metalness: 0 });
+const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: groundPhoto, normalMap: groundNrm, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.95, metalness: 0 });
+// blend in rock (projected from three sides so cliffs aren't stretched) and snow
+terrainMat.onBeforeCompile = sh => {
+  sh.uniforms.rockMap = { value: rockPhoto };
+  sh.vertexShader = 'attribute float aRock; attribute float aSnow; varying float vRock; varying float vSnow; varying vec3 vWPos; varying vec3 vWNrm;\n' +
+    sh.vertexShader.replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+      vRock = aRock; vSnow = aSnow; vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNrm = normalize(mat3(modelMatrix) * objectNormal);`);
+  sh.fragmentShader = 'uniform sampler2D rockMap; varying float vRock; varying float vSnow; varying vec3 vWPos; varying vec3 vWNrm;\n' +
+    sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      vec3 bw = pow(abs(vWNrm), vec3(4.0)); bw /= (bw.x + bw.y + bw.z);
+      float rs = 0.11;
+      vec3 rock = texture2D(rockMap, vWPos.zy * rs).rgb * bw.x + texture2D(rockMap, vWPos.xz * rs).rgb * bw.y + texture2D(rockMap, vWPos.xy * rs).rgb * bw.z;
+      diffuseColor.rgb = mix(diffuseColor.rgb, rock, vRock);`)
+    .replace('#include <color_fragment>', `#include <color_fragment>
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.94, 0.97), vSnow);`);
+};
 {
   const geo = new THREE.PlaneGeometry(WORLD, WORLD, SEG, SEG);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) pos.setY(i, height(pos.getX(i), pos.getZ(i)));
   geo.computeVertexNormals();
-  const nrm = geo.attributes.normal, colors = [];
-  const grassA = new THREE.Color(0x4a6b2a), grassB = new THREE.Color(0x6b7a34), dirt = new THREE.Color(0x6b5338),
-    rock = new THREE.Color(0x6e6c68), snow = new THREE.Color(0xf2f4f7), mud = new THREE.Color(0x4a3d2c), c = new THREE.Color();
+  const nrm = geo.attributes.normal, colors = [], rockA = [], snowA = [];
+  // vertex colours now only tint the photo texture: mossy green, bare earth, dark mud
+  const moss = new THREE.Color(0.62, 0.78, 0.5), earth = new THREE.Color(1, 0.95, 0.88), mud = new THREE.Color(0.45, 0.4, 0.34), c = new THREE.Color();
+  const S = THREE.MathUtils.smoothstep;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), ny = nrm.getY(i);
-    c.copy(grassA).lerp(grassB, fbm(x * 0.03, z * 0.03, 3));
-    c.lerp(dirt, Math.max(0, fbm(x * 0.05 + 50, z * 0.05, 3) - 0.55) * 2.5);
+    c.copy(moss).lerp(earth, S(fbm(x * 0.04 + 50, z * 0.04, 3), 0.42, 0.62));
     if (y < WATER + 1.2) c.lerp(mud, THREE.MathUtils.clamp((WATER + 1.2 - y) / 1.2, 0, 1));
-    c.lerp(rock, THREE.MathUtils.smoothstep(1 - ny, 0.18, 0.35));
-    c.lerp(rock, THREE.MathUtils.smoothstep(y, 26, 36) * 0.7);
-    c.lerp(snow, THREE.MathUtils.smoothstep(y, 44, 54) * THREE.MathUtils.smoothstep(ny, 0.6, 0.85));
+    const rk = Math.min(1, S(1 - ny, 0.12, 0.3) + S(y, 26, 36) * 0.8);
+    c.lerp(new THREE.Color(0.95, 0.95, 0.92), rk);
     colors.push(c.r, c.g, c.b);
+    rockA.push(rk);
+    snowA.push(S(y, 44, 54) * S(ny, 0.6, 0.85));
   }
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('aRock', new THREE.Float32BufferAttribute(rockA, 1));
+  geo.setAttribute('aSnow', new THREE.Float32BufferAttribute(snowA, 1));
   const ground = new THREE.Mesh(geo, terrainMat);
   ground.receiveShadow = true;
   scene.add(ground);
@@ -277,12 +341,14 @@ const fernGeo = mergeGeometries(Array.from({ length: 9 }, (_, i) => {
   const g = new THREE.ConeGeometry(0.16, 1.5, 4).scale(1, 1, 0.25).translate(0, 0.75, 0);
   g.rotateX(0.75 + (i % 3) * 0.12); g.rotateY(i / 9 * Math.PI * 2 + (i % 2) * 0.2); return g;
 }));
+{ const n = fernGeo.attributes.normal; for (let i = 0; i < n.count; i++) { n.setXYZ(i, n.getX(i) * 0.3, 1, n.getZ(i) * 0.3); } fernGeo.normalizeNormals?.(); }
 const fernMat = new THREE.MeshStandardMaterial({ color: 0x4f7d34, roughness: 0.9, side: THREE.DoubleSide });
+fernMat.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);'); };
 const rockGeo = jitter(new THREE.IcosahedronGeometry(1.1, 1), 0.45).scale(1, 0.7, 1).translate(0, 0.35, 0);
-const barkMat = new THREE.MeshStandardMaterial({ map: barkTex, roughness: 1 });
-const pineMat = new THREE.MeshStandardMaterial({ color: 0x1f3d23, roughness: 0.9, flatShading: true });
-const oakMat = new THREE.MeshStandardMaterial({ color: 0x3d5c25, roughness: 0.9, flatShading: true });
-const rockMat = new THREE.MeshStandardMaterial({ map: rockTex, roughness: 0.85, flatShading: true });
+const barkMat = new THREE.MeshStandardMaterial({ map: barkPhoto, normalMap: barkNrm, roughness: 1 });
+const pineMat = new THREE.MeshStandardMaterial({ color: 0x2f5233, roughness: 0.9, flatShading: true });
+const oakMat = new THREE.MeshStandardMaterial({ color: 0x51702f, roughness: 0.9, flatShading: true });
+const rockMat = new THREE.MeshStandardMaterial({ map: rockPhoto, normalMap: rockNrm, normalScale: new THREE.Vector2(1.5, 1.5), roughness: 0.9 });
 function inst(geo, mat) { const m = new THREE.InstancedMesh(geo, mat, MAX_RES); m.count = 0; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); return m; }
 const IM = { pineT: inst(pineTrunkGeo, barkMat), pineF: inst(pineFoliageGeo, pineMat), oakT: inst(oakTrunkGeo, barkMat), oakF: inst(oakFoliageGeo, oakMat), rock: inst(rockGeo, rockMat), fern: inst(fernGeo, fernMat) };
 const resData = new Map(), resSlots = new Map();
@@ -323,16 +389,50 @@ grassMat.onBeforeCompile = sh => {
     float k = uv.y * uv.y;
     transformed.x += (sin(uTime * 2.3 + ip.x * 0.35 + ip.z * 0.2) * 0.5 + 0.6) * uWind * k * 0.35;
     transformed.z += cos(uTime * 1.7 + ip.z * 0.3) * uWind * k * 0.15;`);
-  sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= 0.55 + 0.45 * vGrassH;')
+  sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);').replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= 0.55 + 0.45 * vGrassH;')
     .replace('void main() {', 'varying float vGrassH;\nvoid main() {');
   sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying float vGrassH;\nvoid main() {\n vGrassH = uv.y;');
 };
 const bladeGeo = new THREE.PlaneGeometry(0.09, 0.75, 1, 3).translate(0, 0.37, 0);
-{ const p = bladeGeo.attributes.position; for (let i = 0; i < p.count; i++) { const t = (p.getY(i)) / 0.75; p.setX(i, p.getX(i) * (1 - t * 0.9)); } }
+{ const p = bladeGeo.attributes.position, n = bladeGeo.attributes.normal;
+  for (let i = 0; i < p.count; i++) { const t = (p.getY(i)) / 0.75; p.setX(i, p.getX(i) * (1 - t * 0.9)); n.setXYZ(i, 0, 1, 0); } } // lit like the ground, from both sides
 const grass = new THREE.InstancedMesh(bladeGeo, grassMat, GRASS);
 grass.frustumCulled = false; grass.receiveShadow = true; scene.add(grass);
+// undergrowth near the player: ferns with red berries, pebbles and small stones
+const UNDER = HIGH ? 2600 : 900, PEBBLES = HIGH ? 2500 : 800;
+const deco = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, n); m.frustumCulled = false; m.castShadow = HIGH; m.receiveShadow = true; m.count = 0; scene.add(m); return m; };
+const decoFerns = deco(fernGeo, fernMat, UNDER);
+const berryGeo = mergeGeometries([[0.25, 0.45, 0.2], [0.33, 0.5, 0.28], [0.2, 0.52, 0.32], [-0.3, 0.4, -0.2], [-0.24, 0.47, -0.3]].map(([x, y, z]) => new THREE.SphereGeometry(0.07, 6, 5).translate(x, y, z)));
+const berries = deco(berryGeo, new THREE.MeshStandardMaterial({ color: 0xa3121b, roughness: 0.35 }), UNDER);
+const pebbleGeo = jitter(new THREE.IcosahedronGeometry(0.16, 1), 0.07).scale(1, 0.55, 1);
+const pebbleMat = rockMat.clone(); pebbleMat.color.setRGB(1.7, 1.65, 1.55);
+const pebbles = deco(pebbleGeo, pebbleMat, PEBBLES);
+function placeUnder(cx, cz) {
+  const e = new THREE.Euler(), c = new THREE.Color();
+  let nf = 0, np = 0;
+  for (let i = 0; i < (UNDER + PEBBLES) * 3 && (nf < UNDER || np < PEBBLES); i++) {
+    const x = cx + (Math.random() * 2 - 1) * GRASS_R, z = cz + (Math.random() * 2 - 1) * GRASS_R;
+    const h = height(x, z);
+    if (h < WATER + 0.3 || h > 34) continue;
+    const steep = Math.abs(height(x + 0.8, z) - h) > 0.55;
+    if (!steep && nf < UNDER && fbm(x * 0.07 + 30, z * 0.07, 2) > 0.5) {
+      const s = 0.6 + Math.random() * 0.7;
+      tmpM.compose(tmpP.set(x, h - 0.05, z), tmpQ.setFromEuler(e.set(0, Math.random() * 6.3, 0)), tmpS.setScalar(s));
+      decoFerns.setMatrixAt(nf, tmpM); decoFerns.setColorAt(nf, c.setHSL(0.24 + Math.random() * 0.06, 0.4, 0.6 + Math.random() * 0.25));
+      berries.setMatrixAt(nf, Math.random() < 0.3 ? tmpM : tmpM.clone().scale(tmpS.setScalar(0)));
+      nf++;
+    } else if (np < PEBBLES && (steep || fbm(x * 0.1 - 40, z * 0.1, 2) > 0.52)) {
+      tmpM.compose(tmpP.set(x, h - 0.03, z), tmpQ.setFromEuler(e.set(Math.random(), Math.random() * 6.3, Math.random())), tmpS.setScalar(0.5 + Math.random() * Math.random() * 3));
+      pebbles.setMatrixAt(np++, tmpM);
+    }
+  }
+  decoFerns.count = berries.count = nf; pebbles.count = np;
+  for (const m of [decoFerns, berries, pebbles]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+}
+
 let grassCenter = null;
 function placeGrass(cx, cz) {
+  placeUnder(cx, cz);
   grassCenter = { x: cx, z: cz };
   const e = new THREE.Euler(), c = new THREE.Color();
   let n = 0;
@@ -343,10 +443,12 @@ function placeGrass(cx, cz) {
     if (Math.abs(height(x + 0.8, z) - h) > 0.55) continue;
     const dens = fbm(x * 0.04, z * 0.04, 3); if (dens < 0.38) continue;
     e.set((Math.random() - 0.5) * 0.4, Math.random() * Math.PI, (Math.random() - 0.5) * 0.4);
-    tmpS.set(1 + Math.random(), 0.6 + Math.random() * 0.9 * dens * 1.6, 1);
+    const tall = Math.random() < 0.25 ? 1.8 : 1;
+    tmpS.set(1 + Math.random(), (0.6 + Math.random() * 0.9 * dens * 1.6) * tall, 1);
     tmpM.compose(tmpP.set(x, h - 0.05, z), tmpQ.setFromEuler(e), tmpS);
     grass.setMatrixAt(n, tmpM);
-    c.setHSL(0.2 + Math.random() * 0.08, 0.45 + Math.random() * 0.2, 0.22 + Math.random() * 0.12);
+    if (Math.random() < 0.3) c.setHSL(0.12 + Math.random() * 0.04, 0.3, 0.32 + Math.random() * 0.12); // dry straw
+    else c.setHSL(0.2 + Math.random() * 0.08, 0.38 + Math.random() * 0.15, 0.2 + Math.random() * 0.12);
     grass.setColorAt(n++, c);
   }
   grass.count = n;
@@ -649,7 +751,7 @@ function lighting(dt, now) {
   scene.fog.density = W('fog') + (1 - dayness) * 0.004;
   sun.intensity = Math.max(0, sunY) * 2.6 * (1 - dark * 0.85) + 0.05;
   sun.color.setHSL(0.1, 0.6, 0.6 + Math.min(0.35, sunY));
-  hemi.intensity = 0.12 + dayness * 0.55 * (1 - dark * 0.4);
+  hemi.intensity = 0.25 + dayness * 1.1 * (1 - dark * 0.4);
   hemi.color.copy(top).lerp(C(0xffffff), 0.4);
   torch.intensity = (1 - dayness * (1 - dark * 0.6)) * 6;
   sky.position.copy(camera.position); stars.position.copy(camera.position);
@@ -665,7 +767,7 @@ function lighting(dt, now) {
   groundWet = THREE.MathUtils.clamp(groundWet + (raining > 0.2 ? raining * 0.05 : -0.012) * dt * 4, 0, 1);
   updatePuddles();
   terrainMat.roughness = 0.95 - groundWet * 0.45;
-  terrainMat.color.setScalar(1 - groundWet * 0.25).lerp(C(0xffffff), 0);
+  terrainMat.color.setScalar(1 - groundWet * 0.3);
   grassMat.color.setRGB(1, 1, 1).lerp(C(0xdde6ee), snowing * 0.35);
   grassUniforms.uTime.value = now / 1000; grassUniforms.uWind.value = 0.25 + W('wind') * 0.6;
   waterNormal.offset.x += dt * 0.02 * (1 + W('wind')); waterNormal.offset.y += dt * 0.013;
@@ -812,7 +914,7 @@ function frame(now) {
   }
   lighting(dt, now);
   weatherParticles(dt);
-  renderer.render(scene, camera);
+  composer.render();
 }
 
 // ---------- start ----------
