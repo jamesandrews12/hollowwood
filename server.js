@@ -298,6 +298,18 @@ function tick(dt) {
       m.ry = Math.atan2(tgt.x - m.x, tgt.z - m.z);
       const want = def.ranged ? def.range * 0.7 : def.range * 0.8;
       if (d > want) { mx = (tgt.x - m.x) / d; mz = (tgt.z - m.z) / d; }
+      if (def.boss) {
+        // the Ogre King varies its approach: lumbering walk, sudden charges, and pauses to size you up
+        m.moodT = (m.moodT ?? 0) - dt;
+        if (m.moodT <= 0) {
+          const r = Math.random();
+          m.mood = d > 6 && d < 18 && r < 0.3 ? 'pause' : r < 0.65 ? 'walk' : 'charge';
+          m.moodT = m.mood === 'pause' ? rand(1, 2) : rand(2, 4);
+        }
+        if (m.swingT > 0) { m.swingT -= dt; mx = mz = 0; }           // plants its feet while attacking
+        else if (m.mood === 'pause') { mx = mz = 0; }
+        else speed *= m.mood === 'charge' ? 1.5 : 0.6;
+      }
       else if (def.ranged && d < want * 0.5) { mx = -(tgt.x - m.x) / d; mz = -(tgt.z - m.z) / d; }
       if (d <= def.range && m.cd <= 0) {
         m.cd = def.cd;
@@ -305,8 +317,21 @@ function tick(dt) {
           const id = nextId++;
           bolts.set(id, { id, x: m.x, z: m.z, vx: (tgt.x - m.x) / d * 16, vz: (tgt.z - m.z) / d * 16, life: 2.5, dmg: def.dmg });
         } else {
-          hurtPlayer(tgt, def.dmg, m);
-          broadcast({ t: 'mswing', mid: m.id });
+          if (def.boss) {
+            // four attack types; damage lands when the club (or foot, or shoulder) hits
+            const kind = ['smash', 'sweep', 'stomp', 'barge'][Math.floor(Math.random() * 4)];
+            m.swingT = 1.1;
+            broadcast({ t: 'mswing', mid: m.id, kind });
+            setTimeout(() => {
+              if (!monsters.has(m.id)) return;
+              const reach = kind === 'stomp' ? 6.5 : kind === 'sweep' ? def.range + 1.5 : def.range + 0.8;
+              const mult = { smash: 1.25, sweep: 0.9, stomp: 0.7, barge: 1 }[kind];
+              for (const p of players.values()) if (!p.dead && dist(p, m) <= reach && (kind === 'stomp' || p === tgt)) hurtPlayer(p, def.dmg * mult, m);
+            }, kind === 'stomp' ? 600 : 520);
+          } else {
+            hurtPlayer(tgt, def.dmg, m);
+            broadcast({ t: 'mswing', mid: m.id });
+          }
         }
       }
     } else {
@@ -332,7 +357,7 @@ function tick(dt) {
       }
     }
     m.x = clampW(m.x); m.z = clampW(m.z);
-    m.anim = len > 0 ? 1 : 0;
+    m.anim = len > 0 ? (def.boss && m.mood === 'charge' ? 2 : 1) : 0;
   }
   // monsters don't stack
   const ms = [...monsters.values()];

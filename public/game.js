@@ -327,19 +327,55 @@ function autoRig(root) {
     mesh.parent.add(sk); mesh.parent.remove(mesh);
   }
 }
-// running / idle / attack poses for the rigged model; p = stride phase
-function poseRig(B, p, run, attack, now) {
-  const s = Math.sin(p), c = Math.cos(p), r = run;
-  B.thighL.rotation.x = -s * 0.75 * r;            B.thighR.rotation.x = s * 0.75 * r;
-  B.shinL.rotation.x = (0.15 + Math.max(0, c) * 1.25) * r;   B.shinR.rotation.x = (0.15 + Math.max(0, -c) * 1.25) * r;
-  B.hips.rotation.z = s * 0.06 * r; B.hips.rotation.y = s * 0.12 * r;
-  B.spine.rotation.x = 0.22 * r + Math.sin(now / 900) * 0.03 * (1 - r) + attack * 0.25;
-  B.spine.rotation.y = -s * 0.18 * r;
-  B.head.rotation.y = s * 0.12 * r; B.head.rotation.x = -0.15 * r + Math.sin(now / 1300) * 0.05 * (1 - r);
-  B.armR.rotation.x = -s * 0.7 * r - attack * 0.4; B.armR.rotation.z = 0.12 + 0.1 * r;
-  B.foreR.rotation.x = -(0.35 + Math.max(0, -s) * 0.6) * r - 0.1;
-  B.armL.rotation.x = s * 0.18 * r - attack * 1.9;   // club comes crashing down on attack
-  B.armL.rotation.z = -attack * 0.3;
+// running / idle poses for the rigged model; p = stride phase, run = 0 idle .. 1 walk .. 1.6 charge
+const ease = t => t * t * (3 - 2 * t);
+const seg = (t, a, b) => ease(THREE.MathUtils.clamp((t - a) / (b - a), 0, 1));
+function poseRig(B, p, run, atk, now) {
+  const s = Math.sin(p), c = Math.cos(p), r = Math.min(run, 1), ch = Math.max(0, run - 1) / 0.6;
+  B.thighL.rotation.set(-s * (0.55 + ch * 0.35) * r, 0, 0);   B.thighR.rotation.set(s * (0.55 + ch * 0.35) * r, 0, 0);
+  B.shinL.rotation.set((0.12 + Math.max(0, c) * (1.0 + ch * 0.4)) * r, 0, 0); B.shinR.rotation.set((0.12 + Math.max(0, -c) * (1.0 + ch * 0.4)) * r, 0, 0);
+  B.hips.rotation.set(0, s * 0.12 * r, s * (0.08 - ch * 0.03) * r);   // heavy side-to-side weight shift when lumbering
+  B.spine.rotation.set(0.12 * r + ch * 0.25 + Math.sin(now / 900) * 0.03 * (1 - r), -s * 0.18 * r, 0);
+  // idle: head scans around, sizing you up
+  B.head.rotation.set(-0.1 * r - ch * 0.15 + Math.sin(now / 1300) * 0.05 * (1 - r), s * 0.12 * r + Math.sin(now / 1700) * 0.45 * (1 - r), 0);
+  B.armR.rotation.set(-s * (0.55 + ch * 0.3) * r, 0, 0.12 + 0.1 * r);
+  B.foreR.rotation.set(-(0.35 + Math.max(0, -s) * 0.6) * r - 0.1, 0, 0);
+  B.armL.rotation.set(s * 0.15 * r + Math.sin(now / 600) * 0.05 * (1 - r), 0, 0);   // club resting on the shoulder
+  if (atk) poseAttack(B, atk.kind, atk.t);
+}
+// four attacks, t = 0..1 over about a second; the club is skinned to the left arm, so it swings with the hand
+function poseAttack(B, kind, t) {
+  const wind = seg(t, 0, 0.4), hit = seg(t, 0.4, 0.52), rec = seg(t, 0.7, 1);
+  const k = x => x * (1 - rec);  // blend back to normal at the end
+  if (kind === 'smash') {        // rear back, then bring the club crashing down in front
+    B.armL.rotation.x = k(-0.6 * wind + 2.1 * hit);
+    B.armL.rotation.z = k(-0.3 * wind + 1.6 * hit);
+    B.spine.rotation.x = k(-0.35 * wind + 1.25 * hit);
+    B.head.rotation.x = k(-0.2 * wind + 0.3 * hit);
+    B.thighL.rotation.x = k(-0.5 * hit); B.shinL.rotation.x = k(0.6 * hit); B.thighR.rotation.x = k(0.35 * hit);
+  } else if (kind === 'sweep') { // twist away, then sweep the club across in a wide arc
+    B.armL.rotation.x = k(-1.5 * wind - 0.2 * hit);
+    B.armL.rotation.y = k(0.4 * wind - 1.6 * hit);
+    B.armL.rotation.z = k(-0.9 * wind + 0.5 * hit);
+    B.spine.rotation.y = k(0.85 * wind - 1.7 * hit);
+    B.spine.rotation.x = k(0.15 + 0.2 * hit);
+    B.hips.rotation.y = k(0.3 * wind - 0.6 * hit);
+    B.thighR.rotation.x = k(-0.3 * wind); B.shinR.rotation.x = k(0.4 * wind);
+  } else if (kind === 'stomp') { // raise a huge foot and slam it down, club held high
+    const lift = seg(t, 0, 0.45), slam = seg(t, 0.45, 0.55);
+    B.thighR.rotation.x = k(-1.25 * lift + 1.25 * slam);
+    B.shinR.rotation.x = k(1.3 * lift - 1.1 * slam);
+    B.spine.rotation.x = k(-0.25 * lift + 0.45 * slam);
+    B.armL.rotation.x = k(-0.9 * lift); B.armR.rotation.x = k(-0.8 * lift); B.armR.rotation.z = k(0.7 * lift);
+    B.head.rotation.x = k(0.35 * slam);
+  } else {                       // barge: drop the shoulder and drive forward
+    B.spine.rotation.x = k(0.25 * wind + 0.35 * hit);
+    B.spine.rotation.y = k(-0.6 * wind);
+    B.armR.rotation.x = k(-0.6 * wind - 0.4 * hit); B.armR.rotation.z = k(0.5);
+    B.armL.rotation.x = k(0.4 * wind);
+    B.thighL.rotation.x = k(-0.7 * hit); B.shinL.rotation.x = k(0.4 * hit); B.thighR.rotation.x = k(0.5 * hit); B.shinR.rotation.x = k(0.5 * hit);
+    B.head.rotation.x = k(0.3 * hit);
+  }
 }
 const gltfLoader = new GLTFLoader();
 for (const [type, d] of Object.entries(MODEL_DEFS)) {
@@ -784,7 +820,7 @@ function handle(m) {
     case 'build': addBuild(m.b); break;
     case 'unbuild': { const g = buildMeshes.get(m.id); if (g) { scene.remove(g); burst(g.position.x, g.position.y + 1, g.position.z, 0x553311, 12); } buildMeshes.delete(m.id); buildData.delete(m.id); break; }
     case 'swing': { const p = m.id === myId ? me : others.get(m.id)?.mesh; if (p) p.userData.swing = 1; break; }
-    case 'mswing': { const mm = mons.get(m.mid); if (mm) mm.mesh.userData.lunge = 1; break; }
+    case 'mswing': { const mm = mons.get(m.mid); if (mm) { mm.mesh.userData.lunge = 1; if (m.kind) mm.mesh.userData.atk = { kind: m.kind, t: 0 }; } break; }
     case 'hit': { const mm = mons.get(m.mid); if (mm) { mm.mesh.userData.flash = 0.15; burst(m.x, height(m.x, m.z) + 1.2, m.z, 0x8a0000, 8); } break; }
     case 'die': {
       const mm = mons.get(m.mid);
@@ -1282,12 +1318,15 @@ function frame(now) {
       else playState(u, speed > MONSTERS[o.type].speed * 0.45 && MONSTERS[o.type].speed > 6 ? 'run' : 'walk');
       u.mixer.update(dt);
       if (u.procedural) {
-        u.run += ((o.anim ? 1 : 0) - u.run) * Math.min(1, dt * 5);
-        u.walk = (u.walk || 0) + dt * (2 + u.run * 5.5);
-        const atk = Math.sin(Math.min(1, u.lunge) * Math.PI);
+        const runT = o.anim === 2 ? 1.6 : o.anim ? 1 : 0;
+        u.run += (runT - u.run) * Math.min(1, dt * 4);
+        u.walk = (u.walk || 0) + dt * (1.5 + u.run * 3.6);
+        if (u.atk) { u.atk.t += dt / 1.05; if (u.atk.t >= 1) u.atk = null; }
         if (u.rig) {
-          poseRig(u.rig, u.walk, u.run, atk, now);
-          u.body.position.y = u.baseLift + Math.abs(Math.cos(u.walk)) * 0.22 * u.run; // lifts on each stride
+          poseRig(u.rig, u.walk, u.atk ? u.run * 0.2 : u.run, u.atk, now);
+          const stompShake = u.atk && u.atk.kind !== 'sweep' ? Math.max(0, 1 - Math.abs(u.atk.t - 0.5) * 12) : 0;
+          if (stompShake > 0 && Math.hypot(o.x - myState.x, o.z - myState.z) < 25) mv.impact = Math.max(mv.impact, 0.25 * stompShake);
+          u.body.position.y = u.baseLift + Math.abs(Math.cos(u.walk)) * 0.22 * Math.min(1, u.run); // lifts on each stride
         } else {
           u.body.position.y = u.baseLift + Math.abs(Math.sin(u.walk)) * 0.25 * u.run;
           u.body.rotation.x = Math.sin(u.lunge * Math.PI) * 0.35;

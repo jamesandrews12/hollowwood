@@ -1,7 +1,9 @@
 <!DOCTYPE html><title>Hollowwood: Ogre King viewer</title>
 <script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/" } }</script>
-<style>body{margin:0;background:#20242a;font-family:Georgia,serif;color:#e8dcc0}#ui{position:fixed;left:14px;top:12px;font-size:14px;text-shadow:0 1px 2px #000}button{font:inherit;margin-right:6px;padding:5px 12px;background:#3a2a1a;color:#e8dcc0;border:1px solid #6b5033;border-radius:4px;cursor:pointer}</style>
-<div id="ui"><b>Ogre King</b> &middot; drag to orbit, scroll to zoom<br><button data-m="run">Run</button><button data-m="idle">Idle</button><button data-m="attack">Attack</button></div>
+<style>body{margin:0;background:#20242a;font-family:Georgia,serif;color:#e8dcc0}#ui{position:fixed;left:14px;top:12px;font-size:14px;text-shadow:0 1px 2px #000}button{font:inherit;margin:4px 6px 0 0;padding:5px 12px;background:#3a2a1a;color:#e8dcc0;border:1px solid #6b5033;border-radius:4px;cursor:pointer}button.on{background:#7a4a22}</style>
+<div id="ui"><b>Ogre King</b> &middot; drag to orbit, scroll to zoom<br>
+<button data-g="0">Idle</button><button data-g="1" class="on">Walk</button><button data-g="1.6">Charge</button><br>
+<button data-a="smash">Smash</button><button data-a="sweep">Sweep</button><button data-a="stomp">Stomp</button><button data-a="barge">Barge</button><button data-a="loop">All attacks</button></div>
 <script type="module">
 import * as THREE from 'three'; import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'; import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const OGRE_JOINTS = {
@@ -48,19 +50,55 @@ function autoRig(root) {
     mesh.parent.add(sk); mesh.parent.remove(mesh);
   }
 }
-// running / idle / attack poses for the rigged model; p = stride phase
-function poseRig(B, p, run, attack, now) {
-  const s = Math.sin(p), c = Math.cos(p), r = run;
-  B.thighL.rotation.x = -s * 0.75 * r;            B.thighR.rotation.x = s * 0.75 * r;
-  B.shinL.rotation.x = (0.15 + Math.max(0, c) * 1.25) * r;   B.shinR.rotation.x = (0.15 + Math.max(0, -c) * 1.25) * r;
-  B.hips.rotation.z = s * 0.06 * r; B.hips.rotation.y = s * 0.12 * r;
-  B.spine.rotation.x = 0.22 * r + Math.sin(now / 900) * 0.03 * (1 - r) + attack * 0.25;
-  B.spine.rotation.y = -s * 0.18 * r;
-  B.head.rotation.y = s * 0.12 * r; B.head.rotation.x = -0.15 * r + Math.sin(now / 1300) * 0.05 * (1 - r);
-  B.armR.rotation.x = -s * 0.7 * r - attack * 0.4; B.armR.rotation.z = 0.12 + 0.1 * r;
-  B.foreR.rotation.x = -(0.35 + Math.max(0, -s) * 0.6) * r - 0.1;
-  B.armL.rotation.x = s * 0.18 * r - attack * 1.9;   // club comes crashing down on attack
-  B.armL.rotation.z = -attack * 0.3;
+// running / idle poses for the rigged model; p = stride phase, run = 0 idle .. 1 walk .. 1.6 charge
+const ease = t => t * t * (3 - 2 * t);
+const seg = (t, a, b) => ease(THREE.MathUtils.clamp((t - a) / (b - a), 0, 1));
+function poseRig(B, p, run, atk, now) {
+  const s = Math.sin(p), c = Math.cos(p), r = Math.min(run, 1), ch = Math.max(0, run - 1) / 0.6;
+  B.thighL.rotation.set(-s * (0.55 + ch * 0.35) * r, 0, 0);   B.thighR.rotation.set(s * (0.55 + ch * 0.35) * r, 0, 0);
+  B.shinL.rotation.set((0.12 + Math.max(0, c) * (1.0 + ch * 0.4)) * r, 0, 0); B.shinR.rotation.set((0.12 + Math.max(0, -c) * (1.0 + ch * 0.4)) * r, 0, 0);
+  B.hips.rotation.set(0, s * 0.12 * r, s * (0.08 - ch * 0.03) * r);   // heavy side-to-side weight shift when lumbering
+  B.spine.rotation.set(0.12 * r + ch * 0.25 + Math.sin(now / 900) * 0.03 * (1 - r), -s * 0.18 * r, 0);
+  // idle: head scans around, sizing you up
+  B.head.rotation.set(-0.1 * r - ch * 0.15 + Math.sin(now / 1300) * 0.05 * (1 - r), s * 0.12 * r + Math.sin(now / 1700) * 0.45 * (1 - r), 0);
+  B.armR.rotation.set(-s * (0.55 + ch * 0.3) * r, 0, 0.12 + 0.1 * r);
+  B.foreR.rotation.set(-(0.35 + Math.max(0, -s) * 0.6) * r - 0.1, 0, 0);
+  B.armL.rotation.set(s * 0.15 * r + Math.sin(now / 600) * 0.05 * (1 - r), 0, 0);   // club resting on the shoulder
+  if (atk) poseAttack(B, atk.kind, atk.t);
+}
+// four attacks, t = 0..1 over about a second; the club is skinned to the left arm, so it swings with the hand
+function poseAttack(B, kind, t) {
+  const wind = seg(t, 0, 0.4), hit = seg(t, 0.4, 0.52), rec = seg(t, 0.7, 1);
+  const k = x => x * (1 - rec);  // blend back to normal at the end
+  if (kind === 'smash') {        // rear back, then bring the club crashing down in front
+    B.armL.rotation.x = k(-0.6 * wind + 2.1 * hit);
+    B.armL.rotation.z = k(-0.3 * wind + 1.6 * hit);
+    B.spine.rotation.x = k(-0.35 * wind + 1.25 * hit);
+    B.head.rotation.x = k(-0.2 * wind + 0.3 * hit);
+    B.thighL.rotation.x = k(-0.5 * hit); B.shinL.rotation.x = k(0.6 * hit); B.thighR.rotation.x = k(0.35 * hit);
+  } else if (kind === 'sweep') { // twist away, then sweep the club across in a wide arc
+    B.armL.rotation.x = k(-1.5 * wind - 0.2 * hit);
+    B.armL.rotation.y = k(0.4 * wind - 1.6 * hit);
+    B.armL.rotation.z = k(-0.9 * wind + 0.5 * hit);
+    B.spine.rotation.y = k(0.85 * wind - 1.7 * hit);
+    B.spine.rotation.x = k(0.15 + 0.2 * hit);
+    B.hips.rotation.y = k(0.3 * wind - 0.6 * hit);
+    B.thighR.rotation.x = k(-0.3 * wind); B.shinR.rotation.x = k(0.4 * wind);
+  } else if (kind === 'stomp') { // raise a huge foot and slam it down, club held high
+    const lift = seg(t, 0, 0.45), slam = seg(t, 0.45, 0.55);
+    B.thighR.rotation.x = k(-1.25 * lift + 1.25 * slam);
+    B.shinR.rotation.x = k(1.3 * lift - 1.1 * slam);
+    B.spine.rotation.x = k(-0.25 * lift + 0.45 * slam);
+    B.armL.rotation.x = k(-0.9 * lift); B.armR.rotation.x = k(-0.8 * lift); B.armR.rotation.z = k(0.7 * lift);
+    B.head.rotation.x = k(0.35 * slam);
+  } else {                       // barge: drop the shoulder and drive forward
+    B.spine.rotation.x = k(0.25 * wind + 0.35 * hit);
+    B.spine.rotation.y = k(-0.6 * wind);
+    B.armR.rotation.x = k(-0.6 * wind - 0.4 * hit); B.armR.rotation.z = k(0.5);
+    B.armL.rotation.x = k(0.4 * wind);
+    B.thighL.rotation.x = k(-0.7 * hit); B.shinL.rotation.x = k(0.4 * hit); B.thighR.rotation.x = k(0.5 * hit); B.shinR.rotation.x = k(0.5 * hit);
+    B.head.rotation.x = k(0.3 * hit);
+  }
 }
 
 const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(innerWidth, innerHeight); r.setPixelRatio(devicePixelRatio); r.shadowMap.enabled = true; r.toneMapping = THREE.ACESFilmicToneMapping; document.body.append(r.domElement);
@@ -69,16 +107,18 @@ s.add(new THREE.HemisphereLight(0xcfe0ff, 0x3a3020, 1.6)); const d = new THREE.D
 const ground = new THREE.Mesh(new THREE.CircleGeometry(30, 48).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x4a5236, roughness: 1 })); ground.receiveShadow = true; s.add(ground);
 const c = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 100); c.position.set(5.5, 2.4, 5.5);
 const ctl = new OrbitControls(c, r.domElement); ctl.target.set(0, 1.4, 0); ctl.enableDamping = true;
-let B = null, body = null, mode = 'run', walk = 0, run = 1, atk = 0, atkT = 0;
-document.querySelectorAll('button').forEach(b => b.onclick = () => { mode = b.dataset.m; atkT = 0; });
+let B = null, body = null, gait = 1, walk = 0, run = 1, atk = null, loop = false, li = 0;
+const kinds = ['smash', 'sweep', 'stomp', 'barge'];
+document.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { gait = +b.dataset.g; document.querySelectorAll('[data-g]').forEach(x => x.classList.toggle('on', x === b)); });
+document.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { loop = b.dataset.a === 'loop'; atk = { kind: loop ? kinds[li++ % 4] : b.dataset.a, t: 0 }; });
 new GLTFLoader().load('models/ogre_king.glb', g => { g.scene.updateMatrixWorld(true); autoRig(g.scene);
   g.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
   body = g.scene; s.add(body); B = Object.fromEntries(Object.keys(OGRE_JOINTS).map(n => [n, body.getObjectByName('rig_' + n)])); });
 let last = performance.now();
 r.setAnimationLoop(now => { const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  if (B) { run += ((mode === 'run' ? 1 : 0) - run) * Math.min(1, dt * 5); walk += dt * (2 + run * 5.5);
-    if (mode === 'attack') { atkT = (atkT + dt * 1.2) % 1; atk = Math.sin(atkT * Math.PI); } else atk += (0 - atk) * Math.min(1, dt * 8);
-    poseRig(B, walk, run, atk, now); body.position.y = Math.abs(Math.cos(walk)) * 0.22 * run; }
+  if (B) { run += (gait - run) * Math.min(1, dt * 4); walk += dt * (1.5 + run * 3.6);
+    if (atk) { atk.t += dt / 1.05; if (atk.t >= 1) atk = loop ? { kind: kinds[li++ % 4], t: 0 } : null; }
+    poseRig(B, walk, atk ? run * 0.2 : run, atk, now); body.position.y = Math.abs(Math.cos(walk)) * 0.22 * Math.min(1, run); }
   ctl.update(); r.render(s, c); });
 addEventListener('resize', () => { c.aspect = innerWidth / innerHeight; c.updateProjectionMatrix(); r.setSize(innerWidth, innerHeight); });
 </script>
