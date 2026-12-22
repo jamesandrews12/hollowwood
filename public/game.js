@@ -1053,88 +1053,187 @@ function animateBody(g, moving, dt) {
   u.armR.rotation.x = u.swing > 0 ? -Math.sin(u.swing * Math.PI) * 2.0 : s * 0.8;
 }
 
-const mv = { vx: 0, vz: 0, vy: 0, yOff: 0, grounded: true, coyote: 0, jumpBuf: 0, crouch: false, sprint: false, h: 1, bob: 0, bobAmt: 0, climb: null };
-// E: climb a ledge 0.4–2.3 m high straight ahead (steep banks, rocks' tops)
-function tryClimb() {
-  if (mv.climb || !me || myState.dead) return;
+// ---------- player movement V2 (from James's Hollowwood Advanced Movement script, adapted to this third-person game) ----------
+const mv = { vx: 0, vz: 0, vy: 0, yOff: 0, grounded: true, coyote: 0, jumpBuf: 0, crouch: false, sprint: false, h: 1, bob: 0, bobAmt: 0, climb: null,
+  stamina: 100, exhausted: false, regenDelay: 0, slideT: 0, slideCd: 0, sdx: 0, sdz: 0, dodgeT: 0, dodgeCd: 0, ddx: 0, ddz: 0,
+  rollT: 0, rollWindow: 0, impact: 0, lean: 0, swimming: false, wy: 0, oxygen: 100, drownT: 0, lastGround: 0, fallFrom: 0 };
+const pressed = {}; // keys pressed this frame
+addEventListener('keydown', e => { if (!e.repeat) pressed[e.code] = true; if (e.code === 'AltLeft' || e.code === 'AltRight') e.preventDefault(); });
+function useStamina(n) { if (mv.exhausted || mv.stamina < n) return false; mv.stamina -= n; mv.regenDelay = 1; if (mv.stamina <= 0.2) mv.exhausted = true; return true; }
+function selfHurt(amount, cause) { if (amount > 0) send({ t: 'selfhurt', amount, cause }); }
+// find a ledge ahead: rise between minRise and maxRise with a fairly flat top
+function findLedge(minRise, maxRise, dists) {
   const fxd = Math.sin(myState.ry), fzd = Math.cos(myState.ry), h0 = height(myState.x, myState.z) + mv.yOff;
-  for (const d of [0.8, 1.2, 1.6]) {
+  for (const d of dists) {
     const nx = myState.x + fxd * d, nz = myState.z + fzd * d, lh = height(nx, nz), rise = lh - h0;
-    if (rise < 0.4 || rise > 2.3 || blocked(nx, nz)) continue;
-    const flat = Math.abs(height(nx + 0.5, nz) - lh) + Math.abs(height(nx, nz + 0.5) - lh);
-    if (flat > 0.6) continue; // top must be fairly flat to stand on
-    mv.climb = { t: 0, sx: myState.x, sz: myState.z, sy: h0, tx: nx, tz: nz, ty: lh + 0.02 };
-    mv.vx = mv.vz = mv.vy = 0; mv.jumpBuf = 0; mv.grounded = false; return;
+    if (rise < minRise || rise > maxRise || blocked(nx, nz)) continue;
+    if (Math.abs(height(nx + 0.5, nz) - lh) + Math.abs(height(nx, nz + 0.5) - lh) > 0.6) continue;
+    return { sx: myState.x, sz: myState.z, sy: h0, tx: nx, tz: nz, ty: lh + 0.02 };
   }
+  return null;
+}
+function beginClimb(c, dur, cost) { if (!c || !useStamina(cost)) return false; mv.climb = { ...c, t: 0, dur }; mv.vx = mv.vz = mv.vy = 0; mv.jumpBuf = 0; mv.grounded = false; return true; }
+// E: climb a ledge 0.4–2.4 m high straight ahead
+function tryClimb() { if (mv.climb || !me || myState.dead || mv.slideT > 0 || mv.dodgeT > 0 || mv.swimming) return; beginClimb(findLedge(0.4, 2.4, [0.8, 1.3, 1.7]), 0.55, 18); }
+
+function updateMovement(dt, now) {
+  let fx = 0, fz = 0;
+  const free = !chatting && !$('pack').classList.contains('open');
+  if (free) { if (keys.KeyW) fz += 1; if (keys.KeyS) fz -= 1; if (keys.KeyA) fx += 1; if (keys.KeyD) fx -= 1; }
+  const ground = height(myState.x, myState.z);
+  const depth = WATER - ground;
+  const lim = HALF - 30;
+  for (const t of ['slideT', 'slideCd', 'dodgeT', 'dodgeCd', 'rollT', 'rollWindow', 'jumpBuf', 'regenDelay']) mv[t] = Math.max(0, mv[t] - dt);
+  // stamina
+  if (mv.stamina <= 0.2) mv.exhausted = true;
+  if (mv.stamina >= 20) mv.exhausted = false;
+  if (mv.regenDelay <= 0 && !mv.climb) mv.stamina = Math.min(100, mv.stamina + 20 * dt);
+  let moving = false;
+
+  if (mv.climb) {
+    const c = mv.climb; c.t = Math.min(1, c.t + dt / c.dur);
+    const sm = v => v * v * (3 - 2 * v);
+    const up = sm(Math.min(1, c.t / 0.6)), over = sm(Math.max(0, Math.min(1, (c.t - 0.45) / 0.5)));
+    myState.x = c.sx + (c.tx - c.sx) * over; myState.z = c.sz + (c.tz - c.sz) * over;
+    mv.yOff = (c.sy + (c.ty - c.sy) * up) - height(myState.x, myState.z);
+    if (c.t >= 1) { mv.climb = null; mv.yOff = 0; mv.vy = 0; mv.grounded = true; }
+    return true;
+  }
+
+  // swimming: deep water floats you; Space swims up, C dives
+  const wasSwimming = mv.swimming;
+  mv.swimming = depth > 1.15;
+  if (mv.swimming && !wasSwimming) { mv.wy = ground + mv.yOff; mv.vy = 0; }
+  const crouchKey = free && (keys.KeyC || keys.ControlLeft || keys.ControlRight);
+  const crouchPressed = free && (pressed.KeyC || pressed.ControlLeft || pressed.ControlRight);
+
+  // actions: slide, landing roll, dodge
+  if (!mv.swimming) {
+    const speedNow = Math.hypot(mv.vx, mv.vz);
+    if (crouchPressed && !mv.grounded) mv.rollWindow = 0.25;
+    if (crouchPressed && mv.grounded && speedNow >= 6 && mv.slideCd <= 0 && mv.dodgeT <= 0 && useStamina(12)) {
+      mv.slideT = 0.75; mv.slideCd = 1.2; mv.sdx = mv.vx / speedNow; mv.sdz = mv.vz / speedNow;
+    }
+    if (free && (pressed.AltLeft || pressed.AltRight) && mv.dodgeCd <= 0 && mv.grounded && mv.slideT <= 0 && (fx || fz) && useStamina(20)) {
+      const len = Math.hypot(fx, fz);
+      mv.ddx = (Math.sin(yaw) * fz + Math.cos(yaw) * fx) / len; mv.ddz = (Math.cos(yaw) * fz - Math.sin(yaw) * fx) / len;
+      mv.dodgeT = 0.2; mv.dodgeCd = 0.85;
+    }
+  }
+  mv.crouch = !mv.swimming && (crouchKey || mv.slideT > 0 || mv.rollT > 0);
+  mv.h += ((mv.crouch ? 0.6 : 1) - mv.h) * (1 - Math.exp(-16 * dt));
+
+  // walking, sprinting, crouching, swimming speeds
+  mv.sprint = free && (keys.ShiftLeft || keys.ShiftRight) && fz > 0 && !mv.crouch && !mv.exhausted && !mv.swimming && mv.dodgeT <= 0 && myState.sick < 50;
+  let sp = mv.swimming ? 3.5 : mv.crouch ? 2.5 : mv.sprint ? 11 : 6.5;
+  if (mv.sprint && mv.grounded) {
+    mv.stamina = Math.max(0, mv.stamina - 14 * dt); mv.regenDelay = 1;
+    if (fz > 0 && beginClimb(findLedge(0.5, 1.05, [0.9, 1.2]), 0.38, 10)) return true; // auto-vault low ledges at a sprint
+  }
+  if (myState.sick > 50) sp *= 0.75;
+  if (!mv.swimming && depth > 0.3) sp *= 0.65;      // wading
+  sp *= 1 - W('snow') * 0.25;                       // snow
+  sp *= 1 - W('sand') * 0.2;                        // sand
+  let accel = 14, decel = 18;
+  if (W('rain') > 0.5 && !mv.swimming) { sp *= 0.85; accel *= 0.6; }   // mud in heavy rain
+  if (W('snow') > 0.6 && myState.warmth < 40) { accel = 2; decel = 0.8; } // icy ground
+
+  if (mv.slideT > 0) { const v = 12 * (mv.slideT / 0.75); mv.vx = mv.sdx * v; mv.vz = mv.sdz * v; }
+  else if (mv.dodgeT > 0) { mv.vx = mv.ddx * 13; mv.vz = mv.ddz * 13; }
+  else if (mv.rollT > 0) { mv.vx = Math.sin(myState.ry) * 5; mv.vz = Math.cos(myState.ry) * 5; }
+  else {
+    let tx = 0, tz = 0;
+    if (fx || fz) { const len = Math.hypot(fx, fz); tx = (Math.sin(yaw) * fz + Math.cos(yaw) * fx) / len * sp; tz = (Math.cos(yaw) * fz - Math.sin(yaw) * fx) / len * sp; }
+    let rate = (fx || fz) ? accel : decel;
+    if (!mv.grounded && !mv.swimming) rate = (fx || fz) ? 3 : 0.4;
+    const k = 1 - Math.exp(-rate * dt);
+    mv.vx += (tx - mv.vx) * k; mv.vz += (tz - mv.vz) * k;
+  }
+  const dx = mv.vx * dt, dz = mv.vz * dt;
+  moving = Math.hypot(mv.vx, mv.vz) > 0.2;
+  const prevFeet = ground + mv.yOff;
+  const climbable = (nx, nz) => !mv.grounded || mv.swimming || height(nx, nz) - ground < 0.9 * Math.max(Math.hypot(dx, dz), 0.12) * 4 || height(nx, nz) < ground;
+  if (!blocked(myState.x + dx, myState.z) && climbable(myState.x + dx, myState.z)) myState.x = Math.max(-lim, Math.min(lim, myState.x + dx)); else mv.vx = 0;
+  if (!blocked(myState.x, myState.z + dz) && climbable(myState.x, myState.z + dz)) myState.z = Math.max(-lim, Math.min(lim, myState.z + dz)); else mv.vz = 0;
+  if (mv.slideT <= 0 && mv.dodgeT <= 0) {
+    if (fx || fz) myState.ry = lerpAngle(myState.ry, Math.atan2(mv.vx, mv.vz), Math.min(1, dt * 12));
+    else if (document.pointerLockElement) myState.ry = lerpAngle(myState.ry, yaw, Math.min(1, dt * 8));
+  }
+  const g2 = height(myState.x, myState.z);
+
+  if (mv.swimming) {
+    // float near the surface; Space up, C down
+    let target = THREE.MathUtils.clamp((WATER - 1.45 - mv.wy) * 5, -2, 2);
+    if (free && keys.Space) target = 3.5;
+    if (crouchKey) target = -3;
+    mv.vy += (target - mv.vy) * (1 - Math.exp(-8 * dt));
+    mv.wy = Math.max(g2, Math.min(WATER - 1.2, mv.wy + mv.vy * dt));
+    mv.yOff = mv.wy - g2; mv.grounded = false; mv.coyote = 0; mv.jumpBuf = 0;
+    mv.slideT = mv.dodgeT = mv.rollT = 0;
+  } else {
+    // walking off a drop makes you fall instead of snapping down
+    if (mv.grounded && prevFeet - g2 > 0.8) { mv.grounded = false; mv.vy = 0; }
+    mv.yOff = mv.grounded ? 0 : prevFeet + mv.vy * 0 - g2;
+    // jump with coyote time and a jump buffer
+    mv.coyote = mv.grounded ? 0.12 : Math.max(0, mv.coyote - dt);
+    if (mv.jumpBuf > 0 && mv.coyote > 0 && mv.dodgeT <= 0 && mv.rollT <= 0) {
+      mv.vy = mv.crouch ? 5.2 : 8; mv.grounded = false; mv.jumpBuf = 0; mv.coyote = 0; mv.slideT = 0;
+    }
+    if (!mv.grounded) {
+      mv.vy = Math.max(mv.vy - 22 * dt, -40);
+      mv.yOff += mv.vy * dt;
+      if (mv.yOff <= 0) { // landed
+        let speed = -mv.vy; mv.yOff = 0; mv.vy = 0; mv.grounded = true;
+        mv.impact = Math.min(speed * 0.015, 0.25);
+        if (mv.rollWindow > 0 && speed > 8 && useStamina(15)) { speed *= 0.55; mv.rollT = 0.5; mv.rollWindow = 0; }
+        if (speed > 12) selfHurt(Math.round(Math.pow(speed - 12, 1.5) * 1.5), 'fall');
+      }
+    }
+  }
+
+  // oxygen: head under water drains it, then you drown
+  const feet = g2 + mv.yOff, underwater = feet + 1.65 * mv.h < WATER;
+  if (underwater) {
+    mv.oxygen = Math.max(0, mv.oxygen - 5 * dt);
+    if (mv.oxygen <= 0 && (mv.drownT += dt) >= 1) { mv.drownT -= 1; selfHurt(8, 'drowning'); }
+  } else { mv.oxygen = Math.min(100, mv.oxygen + 25 * dt); mv.drownT = 0; }
+  $('underwater').style.opacity = underwater ? 1 : 0;
+
+  // lean with Q / R
+  const leanT = free ? ((keys.KeyR ? 1 : 0) - (keys.KeyQ ? 1 : 0)) * 0.35 : 0;
+  mv.lean += (leanT - mv.lean) * (1 - Math.exp(-12 * dt));
+  mv.impact += (0 - mv.impact) * (1 - Math.exp(-10 * dt));
+  return moving;
 }
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
 
   if (me && !myState.dead) {
-    // movement ported from James's Ursina PlayerMovement script: acceleration, sprint FOV, crouch, jump, head bob, ledge climb
-    let fx = 0, fz = 0;
-    if (!chatting) { if (keys.KeyW) fz += 1; if (keys.KeyS) fz -= 1; if (keys.KeyA) fx += 1; if (keys.KeyD) fx -= 1; }
-    const hHere = height(myState.x, myState.z);
-    const inWater = hHere < WATER - 0.3;
-    const lim = HALF - 30;
-    let moving = false;
-    if (mv.climb) {
-      const c = mv.climb; c.t = Math.min(1, c.t + dt / 0.45);
-      let up = Math.min(c.t / 0.65, 1), fw = Math.max(0, (c.t - 0.65) / 0.35);
-      up = up * up * (3 - 2 * up); fw = fw * fw * (3 - 2 * fw);
-      myState.x = c.sx + (c.tx - c.sx) * fw; myState.z = c.sz + (c.tz - c.sz) * fw;
-      mv.yOff = (c.sy + (c.ty - c.sy) * up) - height(myState.x, myState.z);
-      if (c.t >= 1) { mv.climb = null; mv.yOff = 0; mv.vy = 0; mv.grounded = true; }
-      moving = true;
-    } else {
-      // crouch (C or Ctrl)
-      mv.crouch = !!(keys.KeyC || keys.ControlLeft) && !chatting;
-      mv.h += ((mv.crouch ? 0.6 : 1) - mv.h) * (1 - Math.exp(-12 * dt));
-      // walk / sprint / crouch speeds with smooth acceleration
-      mv.sprint = keys.ShiftLeft && fz > 0 && !mv.crouch && myState.sick < 50;
-      let sp = mv.crouch ? 3 : mv.sprint ? 11 : 6.5;
-      if (myState.sick > 50) sp *= 0.75;
-      if (inWater) sp *= 0.5;
-      sp *= 1 - W('snow') * 0.25;
-      let tx = 0, tz = 0;
-      if (fx || fz) { const len = Math.hypot(fx, fz); tx = (Math.sin(yaw) * fz + Math.cos(yaw) * fx) / len * sp; tz = (Math.cos(yaw) * fz - Math.sin(yaw) * fx) / len * sp; }
-      const rate = !mv.grounded ? 3 : (fx || fz) ? 12 : 15;
-      const k = 1 - Math.exp(-rate * dt);
-      mv.vx += (tx - mv.vx) * k; mv.vz += (tz - mv.vz) * k;
-      const dx = mv.vx * dt, dz = mv.vz * dt;
-      moving = Math.hypot(mv.vx, mv.vz) > 0.2;
-      const climbable = (nx, nz) => !mv.grounded || height(nx, nz) - hHere < 0.9 * Math.max(Math.hypot(dx, dz), 0.12) * 4 || height(nx, nz) < hHere;
-      if (!blocked(myState.x + dx, myState.z) && climbable(myState.x + dx, myState.z)) myState.x = Math.max(-lim, Math.min(lim, myState.x + dx)); else mv.vx = 0;
-      if (!blocked(myState.x, myState.z + dz) && climbable(myState.x, myState.z + dz)) myState.z = Math.max(-lim, Math.min(lim, myState.z + dz)); else mv.vz = 0;
-      if (fx || fz) myState.ry = lerpAngle(myState.ry, Math.atan2(tx, tz), Math.min(1, dt * 12));
-      else if (document.pointerLockElement) myState.ry = lerpAngle(myState.ry, yaw, Math.min(1, dt * 8));
-      // jump with coyote time and a jump buffer, then gravity
-      mv.coyote = mv.grounded ? 0.12 : Math.max(0, mv.coyote - dt);
-      if (mv.jumpBuf > 0 && mv.coyote > 0 && !inWater) { mv.vy = mv.crouch ? 5.6 : 8; mv.grounded = false; mv.jumpBuf = 0; mv.coyote = 0; }
-      mv.jumpBuf = Math.max(0, mv.jumpBuf - dt);
-      if (!mv.grounded) {
-        mv.vy = Math.max(mv.vy - 22 * dt, -35);
-        mv.yOff += mv.vy * dt;
-        if (mv.yOff <= 0) { mv.yOff = 0; mv.vy = 0; mv.grounded = true; }
-      }
-    }
+    const moving = updateMovement(dt, now);
     // sandstorms shove you around
     const push = W('sand') * 1.6 * dt;
     if (push > 0 && !blocked(myState.x + Math.cos(weather.wind) * push, myState.z + Math.sin(weather.wind) * push)) { myState.x += Math.cos(weather.wind) * push; myState.z += Math.sin(weather.wind) * push; }
-    let py = height(myState.x, myState.z) + mv.yOff;
-    if (inWater) py = Math.max(py, WATER - 1.1);
+    const py = height(myState.x, myState.z) + mv.yOff;
     me.position.set(myState.x, py, myState.z);
     me.rotation.y = myState.ry;
     me.scale.set(1, mv.h, 1);
     // head bob and sprint field of view
-    if (moving && mv.grounded && !mv.climb) mv.bob += dt * 12 * (mv.sprint ? 1.4 : 1) * (mv.crouch ? 0.65 : 1);
-    mv.bobAmt += ((moving && mv.grounded ? (mv.crouch ? 0.5 : 1) : 0) - mv.bobAmt) * (1 - Math.exp(-10 * dt));
-    camera.fov += ((mv.sprint && moving ? 75 : 65) - camera.fov) * (1 - Math.exp(-8 * dt)); camera.updateProjectionMatrix();
+    const bobbing = moving && mv.grounded && !mv.climb && mv.slideT <= 0 && mv.rollT <= 0;
+    if (bobbing) mv.bob += dt * (mv.sprint ? 17 : 12) * (mv.crouch ? 0.65 : 1);
+    mv.bobAmt += ((bobbing ? (mv.sprint ? 1.4 : mv.crouch ? 0.35 : 1) : 0) - mv.bobAmt) * (1 - Math.exp(-12 * dt));
+    let fovT = mv.swimming ? 60 : mv.slideT > 0 ? 80 : mv.sprint && moving ? 75 : 65; if (mv.dodgeT > 0) fovT += 6;
+    camera.fov += (fovT - camera.fov) * (1 - Math.exp(-8 * dt)); camera.updateProjectionMatrix();
+    // body tilts for slides, rolls and leaning
+    me.rotation.x = mv.slideT > 0 ? -0.5 : mv.rollT > 0 ? (1 - mv.rollT / 0.5) * Math.PI * 2 : mv.swimming ? 1.1 : 0;
+    me.rotation.z = -mv.lean * 0.6;
+    $('stambar').style.width = mv.stamina + '%'; $('v-stam').classList.toggle('low', mv.exhausted);
+    $('v-oxy').style.display = mv.oxygen < 99.5 ? '' : 'none'; $('oxybar').style.width = mv.oxygen + '%';
     // shivering
     if (myState.warmth < 30) me.position.x += Math.sin(now / 20) * 0.02;
     animateBody(me, moving, dt);
     sendT -= dt;
+    for (const k in pressed) delete pressed[k];
     if (sendT <= 0) { sendT = 1 / 15; send({ t: 'move', x: myState.x, z: myState.z, ry: myState.ry, moving: !!moving }); }
     if (!grassCenter || Math.hypot(myState.x - grassCenter.x, myState.z - grassCenter.z) > GRASS_R * 0.4) placeGrass(myState.x, myState.z);
   }
@@ -1145,8 +1244,10 @@ function frame(now) {
   const bobY = Math.sin(mv.bob) * 0.09 * mv.bobAmt, bobX = Math.cos(mv.bob * 0.5) * 0.045 * mv.bobAmt;
   camera.position.set(cx - Math.sin(yaw) * Math.cos(pitch) * camD, cy + 2 + Math.sin(pitch) * camD, cz - Math.cos(yaw) * Math.cos(pitch) * camD);
   camera.position.y = Math.max(camera.position.y, height(camera.position.x, camera.position.z) + 0.6, WATER + 0.3);
-  camera.position.y += bobY; camera.position.x += bobX * Math.cos(yaw); camera.position.z -= bobX * Math.sin(yaw);
-  camera.lookAt(cx, cy + 2 * mv.h + bobY, cz);
+  const side = bobX + mv.lean * 1.2;
+  camera.position.y += bobY - mv.impact; camera.position.x -= side * Math.cos(yaw); camera.position.z += side * Math.sin(yaw);
+  camera.lookAt(cx - side * Math.cos(yaw), cy + 2 * mv.h + bobY - mv.impact, cz + side * Math.sin(yaw));
+  camera.rotation.z += -mv.lean * 0.15;
   if (myState.sick > 40) { camera.rotation.z += Math.sin(now / 900) * 0.02 * (myState.sick / 100); }
   torch.position.set(cx, cy + 3, cz);
 

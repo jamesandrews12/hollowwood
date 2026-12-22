@@ -95,6 +95,10 @@ wss.on('connection', ws => {
       const nx = clampW(+m.x || 0), nz = clampW(+m.z || 0);
       if (Math.hypot(nx - me.x, nz - me.z) < 6) { me.x = nx; me.z = nz; }
       me.ry = +m.ry || 0; me.anim = m.moving ? 1 : 0;
+    } else if (m.t === 'selfhurt' && !me.dead && (m.cause === 'fall' || m.cause === 'drowning')) {
+      // fall and drowning damage worked out by the client's movement; capped so it can't be abused
+      const now = Date.now(); if (now - (me.lastSelfHurt || 0) < 400) return; me.lastSelfHurt = now;
+      hurtPlayer(me, Math.min(60, Math.max(0, +m.amount || 0)), { type: m.cause === 'fall' ? 'a bad fall' : 'drowning' });
     } else if (m.t === 'attack' && !me.dead && me.atkCd <= 0) {
       me.atkCd = 0.45;
       playerAttack(me);

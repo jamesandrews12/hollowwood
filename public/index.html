@@ -96,14 +96,14 @@
   <button id="play">Enter the forest</button>
   <div class="keys">
     <b>WASD</b> move · <b>Shift</b> sprint · <b>Mouse</b> look (click to lock)<br>
-    <b>Left click</b> attack or chop · <b>Space</b> jump · <b>C / Ctrl</b> crouch · <b>E</b> climb a ledge · <b>Tab / I</b> backpack<br>
+    <b>Left click</b> attack or chop · <b>Space</b> jump / swim up · <b>C / Ctrl</b> crouch, slide (while sprinting), roll (just before landing), dive · <b>E</b> climb · <b>Alt</b> dodge · <b>Q / R</b> lean · <b>Tab / I</b> backpack<br>
     <b>1</b> axe · <b>2</b> sword · <b>3</b> armour · <b>4</b> campfire · <b>5</b> wall · <b>6</b> shelter · <b>Enter</b> chat<br>Rain soaks you, cold makes you ill. Chop ferns for fibre. Make camp: build a campfire and a shelter together. Campfires warm and dry you; a shelter keeps the weather off.
   </div>
   <div class="keys" style="font-size:11px;opacity:.55;margin-top:10px">Monster models by Quaternius (quaternius.com). "Animated Wizard" by Quaternius, licensed CC-BY 3.0. Textures from Poly Haven (CC0).</div>
 </div></div>
 
 <div id="hud">
-  <div id="sandtint"></div><div id="frost"></div><div id="hurt"></div>
+  <div id="underwater" style="position:absolute;inset:0;opacity:0;transition:opacity .3s;background:radial-gradient(ellipse at center,rgba(20,70,90,.35),rgba(5,25,40,.85))"></div><div id="sandtint"></div><div id="frost"></div><div id="hurt"></div>
   <div id="cross"></div>
   <div id="log"></div>
   <div id="banner"></div>
@@ -114,6 +114,8 @@
     <div class="vital" id="v-warm"><svg viewBox="0 0 24 24"><path d="M12 2c1 4 5 6 5 11a5 5 0 0 1-10 0c0-2.4 1.2-3.8 2.3-5 .2 1.8 1 2.8 2 3.2C11 8.5 10.6 5 12 2z" fill="#e8892c" stroke="#1a0f08" stroke-width="1"/></svg><div><div class="name">Warmth</div><div class="gauge"><div id="warmbar" style="width:100%;background:linear-gradient(90deg,#3f7fb0,#e8892c)"></div></div></div><div class="val" id="warmval">100</div></div>
     <div class="vital" id="v-wet"><svg viewBox="0 0 24 24"><path d="M12 2.5S5.5 10 5.5 14.5a6.5 6.5 0 0 0 13 0C18.5 10 12 2.5 12 2.5z" fill="#4f93c9" stroke="#1a0f08" stroke-width="1"/></svg><div><div class="name">Dampness</div><div class="gauge"><div id="wetbar" style="width:0;background:linear-gradient(180deg,#5aa3d8,#1f4f78)"></div></div></div><div class="val" id="wetval">0</div></div>
     <div class="vital" id="v-sick"><svg viewBox="0 0 24 24"><path d="M12 6.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM11 1h2v4h-2zM11 19h2v4h-2zM1 11h4v2H1zM19 11h4v2h-4zM4 5.4l1.4-1.4 2.9 2.9-1.4 1.4zM15.7 17.1l1.4-1.4 2.9 2.9-1.4 1.4zM4 18.6l2.9-2.9 1.4 1.4-2.9 2.9zM15.7 6.9l2.9-2.9 1.4 1.4-2.9 2.9z" fill="#8fae4a" stroke="#1a0f08" stroke-width="1"/></svg><div><div class="name">Illness</div><div class="gauge"><div id="sickbar" style="width:0;background:linear-gradient(180deg,#a8c35a,#4b5f1e)"></div></div></div><div class="val" id="sickval">0</div></div>
+    <div class="vital" id="v-stam"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6z" fill="#d9c34a" stroke="#1a0f08"/></svg><div><div class="name">Stamina</div><div class="gauge"><div id="stambar" style="width:100%;background:linear-gradient(180deg,#e0cf5a,#7a6a14)"></div></div></div><div class="val"></div></div>
+    <div class="vital" id="v-oxy" style="display:none"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="5" fill="#9fd8ff" stroke="#1a0f08"/><circle cx="16" cy="7" r="3.5" fill="#9fd8ff" stroke="#1a0f08"/></svg><div><div class="name">Breath</div><div class="gauge"><div id="oxybar" style="width:100%;background:linear-gradient(180deg,#bfe6ff,#2f6f9a)"></div></div></div><div class="val"></div></div>
     <span id="status"></span>
     <div class="carry"><span>🪵 <b id="wood">0</b></span><span>🪨 <b id="stone">0</b></span><span>🌿 <b id="fibre">0</b></span><span>💀 <b id="kills">0</b></span><small>TAB · BACKPACK</small></div>
     <div style="display:none" id="gear"></div>
