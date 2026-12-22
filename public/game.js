@@ -349,8 +349,8 @@ function makePlayer(hue, name, isMe) {
   const armor = mesh(new THREE.CylinderGeometry(0.44, 0.4, 0.6, 12), M(0x8a8d91, { metalness: 0.6, roughness: 0.5 }), 0, 1.4, 0); armor.visible = false;
   g.add(body, head, hood, cloak, legL, legR, armL, armR, armor);
   if (!isMe) { const l = label(name); l.position.y = 3; g.add(l); }
-  g.userData = { armL, armR, legL, legR, sword, axe, armor, swing: 0, walk: 0 };
-  scene.add(g);
+  g.userData = { armL, armR, legL, legR, sword, axe, armor, swing: 0, walk: 0, hue, isMe };
+  scene.add(g); dressRanger(g);
   return g;
 }
 
@@ -473,6 +473,95 @@ for (const [type, d] of Object.entries(MODEL_DEFS)) {
     models[type] = { scene: root, animations: gltf.animations, scale, lift: -box.min.y * scale };
   }, undefined, err => console.warn('Could not load model', d.file, err));
 }
+// ---------- the ranger: a skinned, animated player (Quaternius outfits and movements) ----------
+const rangers = [];
+['ranger_m', 'ranger_f'].forEach((file, i) => gltfLoader.load(`models/${file}.glb`, gltf => {
+  gltf.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
+  rangers[i] = gltf;
+  if (me) dressRanger(me);
+  for (const o of others.values()) dressRanger(o.mesh);
+}, undefined, err => console.warn('Could not load model', file, err)));
+const PLAYER_CLIPS = { idle: 'Idle_Loop', walk: 'Walk_Loop', jog: 'Jog_Fwd_Loop', sprint: 'Sprint_Loop', crouch: 'Crouch_Idle_Loop', sneak: 'Crouch_Fwd_Loop', jump: 'Jump_Loop', roll: 'Roll', tread: 'Swim_Idle_Loop', swim: 'Swim_Fwd_Loop', death: 'Death01' };
+const PLAYER_STATES = Object.keys(PLAYER_CLIPS);            // sent over the network as an index
+const CLIP_SPEED = { walk: 1.6, jog: 4.4, sprint: 7.2, sneak: 1.5, swim: 2.2 };   // ground speed each clip was made for
+const UPPER = /^(spine_02|spine_03|neck|Head|clavicle|upperarm|lowerarm|hand|index|middle|ring|pinky|thumb)/, GRIP = /^(index|middle|ring|pinky|thumb).*_r\./;
+const partClip = (clip, re) => { const c = clip.clone(); c.tracks = c.tracks.filter(t => re.test(t.name)); return c; };
+function dressRanger(g) {
+  const u = g.userData, src = rangers[Math.round(u.hue) % 2];
+  if (!src || u.mixer) return;
+  const body = SkeletonUtils.clone(src.scene), old = [...g.children.filter(c => !c.isSprite)];
+  body.scale.setScalar(1.08);
+  // every player gets their own cloth colour; leather and metal keep theirs
+  const cloth = new THREE.Color().setHSL(u.hue / 360, 0.42, 0.3), mats = new Map();
+  let shoulder = null;
+  body.traverse(o => {
+    if (!o.isMesh) return;
+    if (/Pauldron/i.test(o.name)) shoulder = o;
+    if (!mats.has(o.material)) {
+      const m = o.material.clone(); m.envMapIntensity = 1.3;
+      if (m.map) { m.onBeforeCompile = sh => {
+        sh.uniforms.uCloth = { value: cloth };
+        sh.fragmentShader = 'uniform vec3 uCloth;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+          float hwL = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)), hwG = smoothstep(0.0, 0.22, (diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) / (hwL + 0.01));
+          diffuseColor.rgb = mix(diffuseColor.rgb * 1.35, uCloth * hwL * 7.0, hwG);`);
+      }; m.customProgramCacheKey = () => 'ranger'; }
+      mats.set(o.material, m);
+    }
+    o.material = mats.get(o.material);
+  });
+  const mixer = new THREE.AnimationMixer(body), actions = {};
+  for (const [k, n] of Object.entries(PLAYER_CLIPS)) actions[k] = mixer.clipAction(findClip(src.animations, n));
+  for (const k of ['death', 'roll']) { actions[k].setLoop(THREE.LoopOnce); actions[k].clampWhenFinished = true; }
+  const strikeClip = findClip(src.animations, 'Sword_Attack');
+  // these sit on top of the legs: a heavy weight makes them win on the bones they touch
+  const strike = mixer.clipAction(partClip(strikeClip, UPPER)); strike.setLoop(THREE.LoopOnce); strike.clampWhenFinished = true;
+  const flinch = mixer.clipAction(partClip(findClip(src.animations, 'Hit_Chest'), UPPER)); flinch.setLoop(THREE.LoopOnce);
+  const gripClip = partClip(strikeClip, GRIP); gripClip.name = 'grip';
+  const grip = mixer.clipAction(gripClip); grip.play(); grip.paused = true; grip.setEffectiveWeight(30);
+  actions.idle.play();
+  // weapons in the right hand
+  const hold = new THREE.Group(); hold.scale.setScalar(1 / 1.08);
+  hold.position.set(...HOLD.pos); hold.rotation.set(...HOLD.rot);
+  hold.add(u.sword, u.axe); body.getObjectByName('hand_r').add(hold);
+  u.sword.position.z = 0; u.axe.position.z = -0.12;
+  // a glint of eyes in the shadow of the hood
+  const head = body.getObjectByName('Head'), inv = new THREE.Matrix4(); body.updateMatrixWorld(true); inv.copy(head.matrixWorld).invert();
+  const hp = new THREE.Vector3().setFromMatrixPosition(head.matrixWorld), fwd = new THREE.Vector3(0, 0, 1).transformDirection(body.matrixWorld), side = new THREE.Vector3(1, 0, 0).transformDirection(body.matrixWorld);
+  for (const s of [-1, 1]) { const e = new THREE.Mesh(eyeGeo, eyeMat); e.position.copy(hp).addScaledVector(fwd, 0.088).addScaledVector(side, s * 0.03).add(new THREE.Vector3(0, 0.105, 0)).applyMatrix4(inv); head.add(e); }
+  if (shoulder) { shoulder.visible = u.armor.visible; u.armor = shoulder; }     // the steel shoulder plate shows when you wear armour
+  for (const c of old) g.remove(c);
+  const tag = g.children.find(c => c.isSprite); if (tag) tag.position.y = 2.35;
+  g.add(body);
+  Object.assign(u, { mixer, actions, current: 'idle', body, strike, flinch, strikeW: 0, strikeT: 0, flinchT: 0, speed: 0 });
+}
+const HOLD = { pos: [-0.03, 0.085, 0], rot: [0, 0, 0] };
+const eyeGeo = new THREE.SphereGeometry(0.0085, 8, 6), eyeMat = new THREE.MeshBasicMaterial({ color: 0xb9a98a });
+// which movement suits what the player is doing
+function playerState(moving) {
+  if (mv.swimming) return moving ? 'swim' : 'tread';
+  if (mv.rollT > 0) return 'roll';
+  if (mv.climb || (!mv.grounded && (mv.yOff > 0.25 || mv.vy > 1))) return 'jump';
+  if (mv.slideT > 0) return 'crouch';
+  if (mv.crouch) return moving ? 'sneak' : 'crouch';
+  return !moving ? 'idle' : mv.sprint ? 'sprint' : 'jog';
+}
+function animateRanger(g, state, speed, dt) {
+  const u = g.userData;
+  if (state === 'jog' && speed < 2.6) state = 'walk';
+  playState(u, state, state === 'roll' || state === 'jump' ? 0.08 : 0.18);
+  u.speed += (speed - u.speed) * Math.min(1, dt * 10);
+  const a = u.actions[state];
+  a.timeScale = CLIP_SPEED[state] ? Math.min(1.9, Math.max(0.6, u.speed / CLIP_SPEED[state])) : state === 'roll' ? a.getClip().duration / 0.62 : 1;
+  if (u.swing > 0) { u.swing = 0; u.strikeT = 0.62; u.strike.reset(); u.strike.time = 0.12; u.strike.timeScale = 1.9; u.strike.play(); }
+  if (u.ouch) { u.ouch = false; u.flinchT = 0.3; u.flinch.reset().play(); }
+  u.strikeT = state === 'death' ? 0 : u.strikeT - dt; u.flinchT -= dt;
+  const fade = (t, d) => t > d ? 1 : Math.max(0, t / d);
+  u.strike.setEffectiveWeight(30 * fade(u.strikeT, 0.16) ** 2); u.flinch.setEffectiveWeight(u.strikeT > 0 ? 0 : 3 * fade(u.flinchT, 0.15));
+  const swim = state === 'swim' || state === 'tread';
+  u.body.position.y += ((state === 'swim' ? SWIM_LIFT : 0) - u.body.position.y) * Math.min(1, dt * 8);
+  u.mixer.update(dt);
+}
+const SWIM_LIFT = 1.15;
 const findClip = (anims, name) => anims.find(a => a.name === name || a.name.endsWith('|' + name));
 
 function makeModelMonster(type) {
@@ -929,7 +1018,7 @@ function handle(m) {
       }
       burst(m.x, height(m.x, m.z) + 1, m.z, 0x5a0a0a, 22, 7); break;
     }
-    case 'ouch': $('hurt').style.boxShadow = 'inset 0 0 160px rgba(200,0,0,0.7)'; setTimeout(() => $('hurt').style.boxShadow = 'inset 0 0 160px rgba(200,0,0,0)', 180); break;
+    case 'ouch': if (me) me.userData.ouch = true; $('hurt').style.boxShadow = 'inset 0 0 160px rgba(200,0,0,0.7)'; setTimeout(() => $('hurt').style.boxShadow = 'inset 0 0 160px rgba(200,0,0,0)', 180); break;
     case 'respawn': myState.x = m.x; myState.z = m.z; mv.feet = undefined; mv.yOff = 0; mv.vy = 0; mv.climb = null; break;
     case 'lightning': lightningStrike(m.x, m.z); break;
   }
@@ -944,14 +1033,13 @@ function applyState(s) {
       if (!me) { me = makePlayer(p.color, p.name, true); myState.x = p.x; myState.z = p.z; }
       Object.assign(myState, { hp: p.hp, maxHp: p.maxHp, dead: p.dead, warmth: p.warmth, wet: p.wet, sick: p.sick });
       me.userData.sword.visible = p.sword; me.userData.axe.visible = !p.sword; me.userData.armor.visible = p.armor;
-      me.visible = !p.dead;
       updateHud(p);
       continue;
     }
     let o = others.get(p.id);
     if (!o) { o = { mesh: makePlayer(p.color, p.name, false), x: p.x, z: p.z, ry: p.ry }; others.set(p.id, o); }
-    Object.assign(o, { tx: p.x, tz: p.z, ty: p.y, tr: p.ry, anim: p.anim });
-    o.mesh.visible = !p.dead;
+    Object.assign(o, { tx: p.x, tz: p.z, ty: p.y, tr: p.ry, anim: p.anim, pose: p.pose, dead: p.dead });
+    o.mesh.visible = !p.dead || !!o.mesh.userData.mixer;
     o.mesh.userData.sword.visible = p.sword; o.mesh.userData.axe.visible = !p.sword; o.mesh.userData.armor.visible = p.armor;
   }
   for (const [id, o] of others) if (!seen.has(id)) { scene.remove(o.mesh); others.delete(id); }
@@ -1412,7 +1500,8 @@ function frame(now) {
     const py = standAt(myState.x, myState.z) + mv.yOff;
     me.position.set(myState.x, py, myState.z);
     me.rotation.y = myState.ry;
-    me.scale.set(1, mv.h, 1);
+    const rigged = !!me.userData.mixer;
+    me.scale.set(1, rigged ? 1 : mv.h, 1);
     // head bob and sprint field of view
     const bobbing = moving && mv.grounded && !mv.climb && mv.slideT <= 0 && mv.rollT <= 0;
     if (bobbing) mv.bob += dt * (mv.sprint ? 17 : 12) * (mv.crouch ? 0.65 : 1);
@@ -1420,22 +1509,25 @@ function frame(now) {
     let fovT = mv.swimming ? 60 : mv.slideT > 0 ? 80 : mv.sprint && moving ? 75 : 65; if (mv.dodgeT > 0) fovT += 6;
     camera.fov += (fovT - camera.fov) * (1 - Math.exp(-8 * dt)); camera.updateProjectionMatrix();
     // body tilts for slides, rolls and leaning
-    me.rotation.x = mv.slideT > 0 ? -0.5 : mv.rollT > 0 ? (1 - mv.rollT / 0.5) * Math.PI * 2 : mv.swimming ? 1.1 : 0;
+    me.rotation.x = mv.slideT > 0 ? -0.5 : rigged ? 0 : mv.rollT > 0 ? (1 - mv.rollT / 0.5) * Math.PI * 2 : mv.swimming ? 1.1 : 0;
     me.rotation.z = -mv.lean * 0.6;
     $('stambar').style.width = mv.stamina + '%'; $('v-stam').classList.toggle('low', mv.exhausted);
     $('v-oxy').style.display = mv.oxygen < 99.5 ? '' : 'none'; $('oxybar').style.width = mv.oxygen + '%';
     // shivering
     if (myState.warmth < 30) me.position.x += Math.sin(now / 20) * 0.02;
-    animateBody(me, moving, dt);
+    const pose = playerState(moving);
+    if (rigged) animateRanger(me, pose, mv.swimming || moving ? Math.hypot(mv.vx, mv.vz) : 0, dt); else animateBody(me, moving, dt);
     sendT -= dt;
     for (const k in pressed) delete pressed[k];
-    if (sendT <= 0) { sendT = 1 / 15; send({ t: 'move', x: myState.x, z: myState.z, y: +(mv.feet || 0).toFixed(2), ry: myState.ry, moving: !!moving }); }
+    if (sendT <= 0) { sendT = 1 / 15; send({ t: 'move', x: myState.x, z: myState.z, y: +(mv.feet || 0).toFixed(2), ry: myState.ry, moving: !!moving, pose: PLAYER_STATES.indexOf(pose) }); }
     if (!grassCenter || Math.hypot(myState.x - grassCenter.x, myState.z - grassCenter.z) > GRASS_R * 0.4) placeGrass(myState.x, myState.z);
   }
 
+  else if (me?.userData.mixer) animateRanger(me, 'death', 0, dt);
+
   // camera follows behind, never below ground
   const cx = myState.x, cz = myState.z, cy = me ? me.position.y : groundAt(cx, cz);
-  let camD = 9 - (1 - mv.h) * 3;
+  let camD = 6 - (1 - mv.h) * 1.5;
   const room = roomAt(cx, cz), inside = room && indoors(cx, cz);
   let roof = Infinity;
   if (inside) {
@@ -1450,7 +1542,7 @@ function frame(now) {
     const h = d * Math.cos(pitch), x = cx - Math.sin(yaw) * h, z = cz - Math.cos(yaw) * h;
     if (!onBridge(x, z) && Math.sin(pitch) * d < 7 && solidAt(x, z, 0.8) && !solidAt(cx, cz, 0.3)) { camD = Math.max(1.2, d - 0.5); break; }
   }
-  if (me) me.visible = !myState.dead && camD > 1.1;   // too tight for a camera behind you: look through your own eyes
+  if (me) me.visible = (!myState.dead || !!me.userData.mixer) && camD > 1.1;   // too tight for a camera behind you: look through your own eyes
   const bobY = Math.sin(mv.bob) * 0.09 * mv.bobAmt, bobX = Math.cos(mv.bob * 0.5) * 0.045 * mv.bobAmt;
   camera.position.set(cx - Math.sin(yaw) * Math.cos(pitch) * camD, cy + 2 + Math.sin(pitch) * camD, cz - Math.cos(yaw) * Math.cos(pitch) * camD);
   if (!inside) camera.position.y = Math.max(camera.position.y, groundAt(camera.position.x, camera.position.z) + 0.6, waterAt(camera.position.x, camera.position.z) + 0.3);
@@ -1466,8 +1558,13 @@ function frame(now) {
   const k = Math.min(1, dt * 10);
   for (const o of others.values()) {
     o.x += (o.tx - o.x) * k; o.z += (o.tz - o.z) * k; o.ry = lerpAngle(o.ry, o.tr, k);
-    o.mesh.position.set(o.x, roomAt(o.x, o.z) ? walkHeight(o.x, o.z, o.ty) : Math.max(groundAt(o.x, o.z), waterAt(o.x, o.z) - 1.1), o.z); o.mesh.rotation.y = o.ry;
-    animateBody(o.mesh, o.anim, dt);
+    // feet height as their own game reports it, so jumps, stairs and swimming all show
+    const gy = roomAt(o.x, o.z) ? walkHeight(o.x, o.z, o.ty) : Math.max(groundAt(o.x, o.z), waterAt(o.x, o.z) - 1.1);
+    const wantY = Number.isFinite(o.ty) && o.ty > gy + 0.25 && o.ty < gy + 12 ? o.ty : gy;
+    o.y = o.y === undefined ? wantY : o.y + (wantY - o.y) * Math.min(1, dt * 14);
+    o.mesh.position.set(o.x, o.y, o.z); o.mesh.rotation.y = o.ry;
+    if (o.mesh.userData.mixer) animateRanger(o.mesh, o.dead ? 'death' : PLAYER_STATES[o.pose] || (o.anim ? 'jog' : 'idle'), Math.min(12, Math.hypot(o.tx - o.x, o.tz - o.z) * 10), dt);
+    else animateBody(o.mesh, o.anim, dt);
   }
   for (const o of mons.values()) {
     o.x += (o.tx - o.x) * k; o.z += (o.tz - o.z) * k; o.ry = lerpAngle(o.ry, o.tr, k);

@@ -98,7 +98,7 @@ wss.on('connection', ws => {
       // trust client movement but clamp speed and bounds
       const nx = clampW(+m.x || 0), nz = clampW(+m.z || 0);
       if (Math.hypot(nx - me.x, nz - me.z) < 6) { me.x = nx; me.z = nz; }
-      me.ry = +m.ry || 0; me.anim = m.moving ? 1 : 0;
+      me.ry = +m.ry || 0; me.anim = m.moving ? 1 : 0; me.pose = Math.max(0, Math.min(15, m.pose | 0));
       me.y = Number.isFinite(+m.y) ? Math.max(-60, Math.min(120, +m.y)) : 0;   // feet height, so others see you upstairs
     } else if (m.t === 'loot' && !me.dead) {
       const c = CHESTS.find(c => c.id === m.id);
@@ -472,7 +472,7 @@ setInterval(() => {
   broadcast({
     t: 'state', clock: r1(clock), day, weather: { type: weather.type, prev: weather.prev, blend: r1(weather.blend), wind: r1(weather.wind) },
     players: [...players.values()].map(p => ({ id: p.id, name: p.name, color: p.color, x: r1(p.x), z: r1(p.z), y: r1(p.y || 0), ry: r1(p.ry),
-      hp: Math.round(p.hp), maxHp: p.maxHp, wood: p.wood, stone: p.stone, fibre: p.fibre, axe: p.axe, camp: p.camp, warmth: Math.round(p.warmth), wet: Math.round(p.wet), sick: Math.round(p.sick), sword: p.sword, armor: p.armor, dead: p.dead > 0, kills: p.kills, anim: p.anim })),
+      hp: Math.round(p.hp), maxHp: p.maxHp, wood: p.wood, stone: p.stone, fibre: p.fibre, axe: p.axe, camp: p.camp, warmth: Math.round(p.warmth), wet: Math.round(p.wet), sick: Math.round(p.sick), sword: p.sword, armor: p.armor, dead: p.dead > 0, kills: p.kills, anim: p.anim, pose: p.pose || 0 })),
     monsters: [...monsters.values()].map(m => ({ id: m.id, type: m.type, x: r1(m.x), z: r1(m.z), ry: r1(m.ry), hp: Math.round(m.hp), maxHp: m.maxHp, anim: m.anim })),
     bolts: [...bolts.values()].map(b => ({ id: b.id, x: r1(b.x), z: r1(b.z) })),
   });

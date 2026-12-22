@@ -5,3 +5,6 @@ Monster models by Quaternius (https://quaternius.com), downloaded from Poly Pizz
 - ogre_king.glb  Ogre King model supplied by James (simplified to 96k triangles, 1k textures)
 - witch.glb   "Animated Wizard" by Quaternius, CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/)
                                 https://poly.pizza/m/kttbFvCl2C
+
+Player characters by Quaternius (https://quaternius.com), Public Domain (CC0), downloaded from https://quaternius.itch.io:
+- ranger_m.glb, ranger_f.glb  "Modular Character Outfits - Fantasy" (Standard) with movements from "Universal Animation Library" (Standard)
