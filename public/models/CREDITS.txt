@@ -7,4 +7,4 @@ Monster models by Quaternius (https://quaternius.com), downloaded from Poly Pizz
                                 https://poly.pizza/m/kttbFvCl2C
 
 Player characters by Quaternius (https://quaternius.com), Public Domain (CC0), downloaded from https://quaternius.itch.io:
-- ranger_m.glb, ranger_f.glb  "Modular Character Outfits - Fantasy" (Standard) with movements from "Universal Animation Library" (Standard)
+- ranger_m.glb, ranger_f.glb  "Modular Character Outfits - Fantasy" (Standard) with movements from "Universal Animation Library" (Standard) and faces from "Universal Base Characters" (Standard)

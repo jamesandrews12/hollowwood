@@ -340,7 +340,7 @@ function makePlayer(hue, name, isMe) {
   const tool = new THREE.Group(); tool.position.set(0, -0.7, 0.15);
   const axe = new THREE.Group();
   axe.add(mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.8), M(0x6b4423), 0, 0, 0.3).rotateX(Math.PI / 2));
-  axe.add(mesh(new THREE.BoxGeometry(0.05, 0.28, 0.22), M(0x9aa0a6, { metalness: 0.8, roughness: 0.35 }), 0, 0.1, 0.65));
+  axe.add(mesh(new THREE.BoxGeometry(0.05, 0.28, 0.22), M(0x5c6064, { metalness: 0.7, roughness: 0.6 }), 0, 0.1, 0.65));
   const sword = new THREE.Group();
   sword.add(mesh(new THREE.BoxGeometry(0.07, 0.03, 1.3), M(0xdfe6ee, { metalness: 0.95, roughness: 0.2 }), 0, 0, 0.75));
   sword.add(mesh(new THREE.BoxGeometry(0.4, 0.06, 0.06), M(0xc9a227, { metalness: 0.9, roughness: 0.3 }), 0, 0, 0.1));
@@ -497,15 +497,20 @@ function dressRanger(g) {
   body.traverse(o => {
     if (!o.isMesh) return;
     if (/Pauldron/i.test(o.name)) shoulder = o;
+    if (/Beard/.test(o.name)) o.visible = Math.round(u.hue) % 3 !== 0;
     if (!mats.has(o.material)) {
       const m = o.material.clone(); m.envMapIntensity = 1.3;
-      if (m.map) { m.onBeforeCompile = sh => {
+      const seed = Math.round(u.hue);
+      if (m.name === 'MI_Skin') m.color.set(SKINS[(seed >> 1) % SKINS.length]);
+      if (m.name === 'MI_Hair') m.color.set(HAIRS[(seed * 7 >> 2) % HAIRS.length]);
+      if (/Skin|Eyes|Hair/.test(m.name)) { m.emissive.copy(m.color); m.emissiveMap = m.map; m.emissiveIntensity = FACE_FILL; }   // soft fill so faces read inside the hood
+      if (m.name === 'MI_Ranger') { m.onBeforeCompile = sh => {
         sh.uniforms.uCloth = { value: cloth };
         sh.fragmentShader = 'uniform vec3 uCloth;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
           float hwL = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)), hwG = smoothstep(0.0, 0.22, (diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) / (hwL + 0.01));
           diffuseColor.rgb = mix(diffuseColor.rgb * 1.35, uCloth * hwL * 7.0, hwG);`);
       }; m.customProgramCacheKey = () => 'ranger'; }
-      mats.set(o.material, m);
+      faceMats.add(m); mats.set(o.material, m);
     }
     o.material = mats.get(o.material);
   });
@@ -524,10 +529,6 @@ function dressRanger(g) {
   hold.position.set(...HOLD.pos); hold.rotation.set(...HOLD.rot);
   hold.add(u.sword, u.axe); body.getObjectByName('hand_r').add(hold);
   u.sword.position.z = 0; u.axe.position.z = -0.12;
-  // a glint of eyes in the shadow of the hood
-  const head = body.getObjectByName('Head'), inv = new THREE.Matrix4(); body.updateMatrixWorld(true); inv.copy(head.matrixWorld).invert();
-  const hp = new THREE.Vector3().setFromMatrixPosition(head.matrixWorld), fwd = new THREE.Vector3(0, 0, 1).transformDirection(body.matrixWorld), side = new THREE.Vector3(1, 0, 0).transformDirection(body.matrixWorld);
-  for (const s of [-1, 1]) { const e = new THREE.Mesh(eyeGeo, eyeMat); e.position.copy(hp).addScaledVector(fwd, 0.088).addScaledVector(side, s * 0.03).add(new THREE.Vector3(0, 0.105, 0)).applyMatrix4(inv); head.add(e); }
   if (shoulder) { shoulder.visible = u.armor.visible; u.armor = shoulder; }     // the steel shoulder plate shows when you wear armour
   for (const c of old) g.remove(c);
   const tag = g.children.find(c => c.isSprite); if (tag) tag.position.y = 2.35;
@@ -535,7 +536,8 @@ function dressRanger(g) {
   Object.assign(u, { mixer, actions, current: 'idle', body, strike, flinch, strikeW: 0, strikeT: 0, flinchT: 0, speed: 0 });
 }
 const HOLD = { pos: [-0.03, 0.085, 0], rot: [0, 0, 0] };
-const eyeGeo = new THREE.SphereGeometry(0.0085, 8, 6), eyeMat = new THREE.MeshBasicMaterial({ color: 0xb9a98a });
+const FACE_FILL = 0.3, faceMats = new Set();
+const SKINS = [0xffffff, 0xe6bfa4, 0xd0a080, 0xaa7a5c, 0x8c6048], HAIRS = [0x2a1c14, 0x4d3220, 0x7a3f1e, 0x9a7a48, 0x8a8680, 0x15110f];
 // which movement suits what the player is doing
 function playerState(moving) {
   if (mv.swimming) return moving ? 'swim' : 'tread';
@@ -1215,6 +1217,7 @@ function lighting(dt, now) {
   hemi.intensity = (envTex ? 0.55 : 1) * (0.8 - dayness * 0.05 - dark * dayness * 0.2);
   const envI = (0.07 + dayness * 0.36) * (1 - dark * 0.5);
   for (const m of envMats) m.envMapIntensity = envI;
+  for (const m of faceMats) { m.envMapIntensity = envI * 1.3; m.emissiveIntensity = m.emissiveMap ? FACE_FILL * Math.min(1, envI + 0.08) : 1; }
   grassMat.envMapIntensity = envI * 0.6;
   // clouds, ground mist and drifting cloud shadow
   const cover = 0.42 + dark * 0.75, windy = W('wind');
