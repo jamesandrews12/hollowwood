@@ -933,10 +933,17 @@ renderer.domElement.addEventListener('mousedown', e => {
   if (document.pointerLockElement !== renderer.domElement) { try { renderer.domElement.requestPointerLock()?.catch?.(() => {}); } catch {} $('hint').style.display = 'none'; return; }
   if (e.button === 0) send({ t: 'attack' });
 });
+// look around: mouse lock when the browser allows it, otherwise hold a mouse button and drag
+let dragLook = false;
+renderer.domElement.addEventListener('mousedown', () => { dragLook = true; });
+addEventListener('mouseup', () => { dragLook = false; });
+renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('mousemove', e => {
-  if (document.pointerLockElement !== renderer.domElement) return;
-  yaw -= e.movementX * 0.0028;
-  pitch = Math.max(-0.25, Math.min(1.2, pitch + e.movementY * 0.0028));
+  const locked = document.pointerLockElement === renderer.domElement;
+  if (!locked && !dragLook) return;
+  const k = locked ? 0.0028 : 0.005;
+  yaw -= e.movementX * k;
+  pitch = Math.max(-1.0, Math.min(1.35, pitch + e.movementY * k)); // up to the sky, down over your shoulder
 });
 
 // ---------- collision ----------
@@ -1246,7 +1253,8 @@ function frame(now) {
   camera.position.y = Math.max(camera.position.y, height(camera.position.x, camera.position.z) + 0.6, WATER + 0.3);
   const side = bobX + mv.lean * 1.2;
   camera.position.y += bobY - mv.impact; camera.position.x -= side * Math.cos(yaw); camera.position.z += side * Math.sin(yaw);
-  camera.lookAt(cx - side * Math.cos(yaw), cy + 2 * mv.h + bobY - mv.impact, cz + side * Math.sin(yaw));
+  const lookUp = Math.max(0, -pitch) * 14; // looking up tilts the view towards the treetops and sky
+  camera.lookAt(cx - side * Math.cos(yaw) + Math.sin(yaw) * lookUp * 0.6, cy + 2 * mv.h + bobY - mv.impact + lookUp, cz + side * Math.sin(yaw) + Math.cos(yaw) * lookUp * 0.6);
   camera.rotation.z += -mv.lean * 0.15;
   if (myState.sick > 40) { camera.rotation.z += Math.sin(now / 900) * 0.02 * (myState.sick / 100); }
   torch.position.set(cx, cy + 3, cz);
