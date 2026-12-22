@@ -6,6 +6,9 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { makeIcons, modelIcons } from './icons.js';
+import { createStory, makeBarkling } from './villagers.js';
+import { makeRucksack, sackMaterials } from './rucksack.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { HALF, WORLD, WATER, height, fbm, MONSTERS, RECIPES, DAY_LENGTH, WEATHERS, waterAt, biome, riverX, riverWidth, riverLevel, riverDist, reserved, roadDist, onBridge, groundAt, solidAt, LOTS, roadZ, BRIDGE, CASTLE_X, CROFT_X, GIANTS, indoors } from './shared.js';
@@ -478,14 +481,25 @@ const rangers = [];
 ['ranger_m', 'ranger_f'].forEach((file, i) => gltfLoader.load(`models/${file}.glb`, gltf => {
   gltf.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
   rangers[i] = gltf;
+  if (i === 0) iconsReady.then(() => modelIcons(gltf.scene));
   if (me) dressRanger(me);
   for (const o of others.values()) dressRanger(o.mesh);
+  if (lastQuest) story.set(lastQuest);
 }, undefined, err => console.warn('Could not load model', file, err)));
 const PLAYER_CLIPS = { idle: 'Idle_Loop', walk: 'Walk_Loop', jog: 'Jog_Fwd_Loop', sprint: 'Sprint_Loop', crouch: 'Crouch_Idle_Loop', sneak: 'Crouch_Fwd_Loop', jump: 'Jump_Loop', roll: 'Roll', tread: 'Swim_Idle_Loop', swim: 'Swim_Fwd_Loop', death: 'Death01' };
 const PLAYER_STATES = Object.keys(PLAYER_CLIPS);            // sent over the network as an index
 const CLIP_SPEED = { walk: 1.6, jog: 4.4, sprint: 7.2, sneak: 1.5, swim: 2.2 };   // ground speed each clip was made for
 const UPPER = /^(spine_02|spine_03|neck|Head|clavicle|upperarm|lowerarm|hand|index|middle|ring|pinky|thumb)/, GRIP = /^(index|middle|ring|pinky|thumb).*_r\./;
 const partClip = (clip, re) => { const c = clip.clone(); c.tracks = c.tracks.filter(t => re.test(t.name)); return c; };
+function clothify(m, cloth) {
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uCloth = { value: cloth };
+    sh.fragmentShader = 'uniform vec3 uCloth;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      float hwL = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)), hwG = smoothstep(0.0, 0.22, (diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) / (hwL + 0.01));
+      diffuseColor.rgb = mix(diffuseColor.rgb * 1.35, uCloth * hwL * 7.0, hwG);`);
+  };
+  m.customProgramCacheKey = () => 'ranger';
+}
 function dressRanger(g) {
   const u = g.userData, src = rangers[Math.round(u.hue) % 2];
   if (!src || u.mixer) return;
@@ -504,12 +518,7 @@ function dressRanger(g) {
       if (m.name === 'MI_Skin') m.color.set(SKINS[(seed >> 1) % SKINS.length]);
       if (m.name === 'MI_Hair') m.color.set(HAIRS[(seed * 7 >> 2) % HAIRS.length]);
       if (/Skin|Eyes|Hair/.test(m.name)) { m.emissive.copy(m.color); m.emissiveMap = m.map; m.emissiveIntensity = FACE_FILL; }   // soft fill so faces read inside the hood
-      if (m.name === 'MI_Ranger') { m.onBeforeCompile = sh => {
-        sh.uniforms.uCloth = { value: cloth };
-        sh.fragmentShader = 'uniform vec3 uCloth;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-          float hwL = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)), hwG = smoothstep(0.0, 0.22, (diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) / (hwL + 0.01));
-          diffuseColor.rgb = mix(diffuseColor.rgb * 1.35, uCloth * hwL * 7.0, hwG);`);
-      }; m.customProgramCacheKey = () => 'ranger'; }
+      if (m.name === 'MI_Ranger') clothify(m, cloth);
       faceMats.add(m); mats.set(o.material, m);
     }
     o.material = mats.get(o.material);
@@ -530,11 +539,18 @@ function dressRanger(g) {
   hold.add(u.sword, u.axe); body.getObjectByName('hand_r').add(hold);
   u.sword.position.z = 0; u.axe.position.z = -0.12;
   if (shoulder) { shoulder.visible = u.armor.visible; u.armor = shoulder; }     // the steel shoulder plate shows when you wear armour
+  // leather rucksack on the back, moving with the chest
+  const sack = makeRucksack(), chest = body.getObjectByName('spine_03'), at = new THREE.Vector3(0, chest.getWorldPosition(new THREE.Vector3()).y / 1.08 + 0.02, 0);
+  body.updateMatrixWorld(true);
+  sack.position.set(0, at.y, SACK_Z[Math.round(u.hue) % 2]); const place = new THREE.Matrix4().multiplyMatrices(chest.matrixWorld.clone().invert(), body.matrixWorld);
+  sack.updateMatrix(); sack.applyMatrix4(place); chest.add(sack); u.sack = sack;
+  for (const m of sackMaterials()) faceMats.add(m);
   for (const c of old) g.remove(c);
   const tag = g.children.find(c => c.isSprite); if (tag) tag.position.y = 2.35;
   g.add(body);
   Object.assign(u, { mixer, actions, current: 'idle', body, strike, flinch, strikeW: 0, strikeT: 0, flinchT: 0, speed: 0 });
 }
+const SACK_Z = [-0.1, -0.13];
 const HOLD = { pos: [-0.03, 0.085, 0], rot: [0, 0, 0] };
 const FACE_FILL = 0.3, faceMats = new Set();
 const SKINS = [0xffffff, 0xe6bfa4, 0xd0a080, 0xaa7a5c, 0x8c6048], HAIRS = [0x2a1c14, 0x4d3220, 0x7a3f1e, 0x9a7a48, 0x8a8680, 0x15110f];
@@ -607,6 +623,7 @@ function makeMonster(type) {
   const g = new THREE.Group();
   const eye = glow(type === 'witch' ? 0x7dff4a : 0xff2a1a);
   const parts = { legs: [] };
+  if (type === 'barkling') { const b = makeBarkling(barkMat); g.add(b); parts.legs = b.userData.legs; }
   if (type === 'wolf') {
     const fur = M(0x46464c, { roughness: 1 });
     g.add(mesh(new THREE.CapsuleGeometry(0.36, 1.0, 4, 10).rotateX(Math.PI / 2), fur, 0, 0.95, 0));
@@ -650,7 +667,7 @@ function makeMonster(type) {
     const orb = mesh(new THREE.SphereGeometry(0.12), glow(0x7dff4a), 0.5, 1.3, 0.3); orb.add(new THREE.PointLight(0x7dff4a, 1.2, 6)); g.add(orb);
   }
   const bar = hpBar(Math.max(1, def.size * 0.9));
-  bar.position.y = (type === 'wolf' ? 2.0 : 2.3 * def.size) + 0.3;
+  bar.position.y = (type === 'wolf' ? 2.0 : type === 'barkling' ? 1.6 : 2.3 * def.size) + 0.3;
   if (type === 'witch') bar.position.y = 3.1;
   g.add(bar);
   if (def.boss) { const l = label('OGRE KING', '#f1c40f'); l.position.y = bar.position.y + 0.8; l.scale.set(5, 1.25, 1); g.add(l); }
@@ -962,6 +979,13 @@ const audio = (() => {
       windG.gain.setTargetAtTime(Math.min(1, windAmt / 3) * 0.35, ctx.currentTime, 0.5);
       windF.frequency.setTargetAtTime(250 + Math.sin(t * 0.7) * 120 + windAmt * 60, ctx.currentTime, 0.3);
     },
+    bell(vol) {   // the uneven partials of a cast bronze bell
+      if (!ctx) return; const t = ctx.currentTime;
+      for (const [f, a, d] of [[82, .5, 7], [164, .6, 5.5], [197, .45, 4.5], [246, .3, 3.4], [329, .35, 2.8], [493, .16, 1.8], [662, .1, 1.1], [905, .07, .6]]) {
+        const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f * (1 + (Math.random() - .5) * .002);
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(a * vol * .22, t + .006); g.gain.exponentialRampToValueAtTime(.0001, t + d); o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + d + .1);
+      }
+    },
     thunder(vol) {
       if (!ctx) return;
       const s = noise(), f = ctx.createBiquadFilter(), g = ctx.createGain();
@@ -1022,6 +1046,8 @@ function handle(m) {
     }
     case 'ouch': if (me) me.userData.ouch = true; $('hurt').style.boxShadow = 'inset 0 0 160px rgba(200,0,0,0.7)'; setTimeout(() => $('hurt').style.boxShadow = 'inset 0 0 160px rgba(200,0,0,0)', 180); break;
     case 'respawn': myState.x = m.x; myState.z = m.z; mv.feet = undefined; mv.yOff = 0; mv.vy = 0; mv.climb = null; break;
+    case 'quest': lastQuest = m.q; story.set(m.q); break;
+    case 'bell': story.bell(m.n); break;
     case 'lightning': lightningStrike(m.x, m.z); break;
   }
 }
@@ -1035,6 +1061,7 @@ function applyState(s) {
       if (!me) { me = makePlayer(p.color, p.name, true); myState.x = p.x; myState.z = p.z; }
       Object.assign(myState, { hp: p.hp, maxHp: p.maxHp, dead: p.dead, warmth: p.warmth, wet: p.wet, sick: p.sick });
       me.userData.sword.visible = p.sword; me.userData.axe.visible = !p.sword; me.userData.armor.visible = p.armor;
+      me.userData.sack?.userData.fill(p.wood, p.stone, p.fibre);
       updateHud(p);
       continue;
     }
@@ -1043,6 +1070,7 @@ function applyState(s) {
     Object.assign(o, { tx: p.x, tz: p.z, ty: p.y, tr: p.ry, anim: p.anim, pose: p.pose, dead: p.dead });
     o.mesh.visible = !p.dead || !!o.mesh.userData.mixer;
     o.mesh.userData.sword.visible = p.sword; o.mesh.userData.axe.visible = !p.sword; o.mesh.userData.armor.visible = p.armor;
+    o.mesh.userData.sack?.userData.fill(p.wood, p.stone, p.fibre);
   }
   for (const [id, o] of others) if (!seen.has(id)) { scene.remove(o.mesh); others.delete(id); }
 
@@ -1076,50 +1104,28 @@ function updateHud(p) {
   $('warmval').textContent = Math.round(p.warmth); $('wetval').textContent = Math.round(p.wet); $('sickval').textContent = Math.round(p.sick);
   $('v-hp').classList.toggle('low', p.hp / p.maxHp < 0.3); $('v-warm').classList.toggle('low', p.warmth < 25);
   $('v-sick').classList.toggle('low', p.sick > 60); $('v-wet').classList.toggle('low', p.wet > 80);
-  lastMe = p; if ($('pack').classList.contains('open')) renderPack();
+  lastMe = p;
   $('hpbar').style.width = (p.hp / p.maxHp * 100) + '%';
   $('warmbar').style.width = p.warmth + '%';
   $('wetbar').style.width = p.wet + '%';
   $('sickbar').style.width = p.sick + '%';
   $('status').textContent = p.warmth <= 0 ? 'FREEZING TO DEATH' : p.sick > 70 ? 'Gravely ill' : p.sick > 40 ? 'Feverish' : p.warmth < 35 ? 'Shivering' : p.wet > 60 ? 'Soaked' : '';
   $('wood').textContent = p.wood; $('stone').textContent = p.stone; $('fibre').textContent = p.fibre; $('kills').textContent = p.kills;
-  $('gear').textContent = [p.sword ? 'Iron Sword' : 'Hand Axe', p.axe ? 'Felling Axe' : null, p.armor ? 'Stone Armour' : null, p.camp ? '⛺ Camp made' : null].filter(Boolean).join(' · ');
+  $('gear').textContent = [p.sword ? 'Iron Sword' : 'Hand Axe', p.axe ? 'Felling Axe' : null, p.armor ? 'Stone Armour' : null, p.camp ? 'Camp made' : null].filter(Boolean).join(' · ');
   $('dead').style.display = p.dead ? 'flex' : 'none';
   document.querySelectorAll('#crafts button').forEach(b => {
     const r = RECIPES[b.dataset.item];
     const owned = p[b.dataset.item] === true;
-    b.classList.toggle('off', owned || p.wood < r.wood || p.stone < r.stone || p.fibre < r.fibre);
+    b.classList.toggle('owned', owned); b.classList.toggle('off', !owned && ( p.wood < r.wood || p.stone < r.stone || p.fibre < r.fibre));
   });
-  $('roster').innerHTML = '<b>Survivors</b><br>' + lastState.players.map(q =>
-    `${q.dead ? '☠' : '●'} ${q.name.replace(/[<>&]/g, '')} — ${q.kills}`).join('<br>');
+$('roster').innerHTML = lastState.players.map(q => `<span class="${q.dead ? 'gone' : ''}">${q.name.replace(/[<>&]/g, '')}</span> ${q.kills}`).join('<br>');
 }
 let lastMe = null;
-function renderPack() {
-  const p = lastMe; if (!p) return;
-  const eq = [
-    ['Weapon', p.sword ? ['🗡️', 'Iron Sword'] : ['🪓', 'Hand Axe']],
-    ['Tool', p.axe ? ['🪓', 'Felling Axe — double wood'] : ['✋', 'Nothing']],
-    ['Body', p.armor ? ['🛡️', 'Stone Armour'] : ['👕', 'Ragged tunic']],
-  ];
-  $('equip').innerHTML = eq.map(([slot, [ic, name]]) => `<div class="eslot"><div class="ic">${ic}</div><div><em>${slot}</em>${name}</div></div>`).join('');
-  const items = [
-    ['🪵', 'Wood', p.wood], ['🪨', 'Stone', p.stone], ['🌿', 'Plant fibre', p.fibre],
-    p.axe && ['🪓', 'Felling Axe', 1], p.sword && ['🗡️', 'Iron Sword', 1], p.armor && ['🛡️', 'Stone Armour', 1],
-    ['💀', 'Monster trophies', p.kills],
-  ].filter(i => i && i[2] > 0);
-  const SLOTS = 24;
-  $('slots').innerHTML = Array.from({ length: SLOTS }, (_, i) => {
-    const it = items[i]; return it ? `<div class="slot" title="${it[1]}">${it[0]}<b>${it[2]}</b></div>` : '<div class="slot"></div>';
-  }).join('');
-  $('packfoot').textContent = `${items.length} / ${SLOTS} slots used · ${p.camp ? 'Camp made ⛺' : 'No camp yet: build a campfire and a shelter together'}`;
-}
-function togglePack(open = !$('pack').classList.contains('open')) {
-  $('pack').classList.toggle('open', open);
-  if (open) { renderPack(); document.exitPointerLock?.(); for (const k in keys) keys[k] = false; }
-}
+const ico = k => `<i class="ico ${k}"></i>`;
+const iconsReady = makeIcons().catch(e => console.warn('Icons failed', e));
 function buildCraftPanel() {
-  $('crafts').innerHTML = '<b style="font-size:14px">Crafting</b>' + Object.entries(RECIPES).map(([k, r], i) =>
-    `<button data-item="${k}"><b>${i + 1}</b> ${r.label}<br><span style="opacity:.7">🪵 ${r.wood} 🪨 ${r.stone} 🌿 ${r.fibre}</span></button>`).join('');
+  $('crafts').innerHTML = Object.entries(RECIPES).map(([k, r], i) =>
+    `<button data-item="${k}">${ico(k)}<b>${i + 1}</b><span class="tip">${r.label}<br>${['wood', 'stone', 'fibre'].filter(m => r[m]).map(m => ico(m) + r[m]).join(' ')}</span></button>`).join('');
   $('crafts').querySelectorAll('button').forEach(b => b.onclick = () => send({ t: 'craft', item: b.dataset.item }));
 }
 function log(text) {
@@ -1131,7 +1137,7 @@ function banner(text) { $('banner').textContent = text; $('banner').style.opacit
 
 // ---------- input ----------
 const keys = {};
-let yaw = 0, pitch = 0.3, chatting = false;
+let yaw = 0, pitch = 0.3, chatting = false, story = null, lastQuest = null, promptText = '';
 addEventListener('keydown', e => {
   if (chatting) {
     if (e.key === 'Enter') { send({ t: 'chat', text: $('chat').value }); $('chat').value = ''; $('chat').style.display = 'none'; chatting = false; }
@@ -1139,15 +1145,14 @@ addEventListener('keydown', e => {
     return;
   }
   if (!myId) return;
-  if (e.code === 'Tab' || e.code === 'KeyI') { e.preventDefault(); togglePack(); return; }
-  if (e.code === 'Escape' && $('pack').classList.contains('open')) { togglePack(false); return; }
-  if ($('pack').classList.contains('open')) return;
+  if (e.code === 'Tab') { e.preventDefault(); return; }
+  if (story.key(e)) return;
   if (e.key === 'Enter') { chatting = true; $('chat').style.display = 'block'; $('chat').focus(); document.exitPointerLock(); e.preventDefault(); return; }
   keys[e.code] = true;
   if (e.code === 'Space') { mv.jumpBuf = 0.15; e.preventDefault(); }
   if (e.code === 'KeyE') tryClimb();
   if (e.code === 'KeyM' && !e.repeat) toggleMap();
-  if (e.code === 'KeyF' && !e.repeat && me && !myState.dead) { const c = nearChest(myState.x, mv.feet, myState.z); if (c) send({ t: 'loot', id: c.id }); }
+  if (e.code === 'KeyF' && !e.repeat && me && !myState.dead) { const c = nearChest(myState.x, mv.feet, myState.z); if (c && !story.near) send({ t: 'loot', id: c.id }); else story.interact(); }
   if (e.code === 'ControlLeft') e.preventDefault();
   const items = Object.keys(RECIPES); const n = parseInt(e.key);
   if (n >= 1 && n <= items.length) send({ t: 'craft', item: items[n - 1] });
@@ -1328,7 +1333,7 @@ function tryClimb() { if (mv.climb || !me || myState.dead || mv.slideT > 0 || mv
 
 function updateMovement(dt, now) {
   let fx = 0, fz = 0;
-  const free = !chatting && !$('pack').classList.contains('open');
+  const free = !chatting && !story.open;
   if (free) { if (keys.KeyW) fz += 1; if (keys.KeyS) fz -= 1; if (keys.KeyA) fx += 1; if (keys.KeyD) fx -= 1; }
   const ground = standAt(myState.x, myState.z);
   const WL = waterAt(myState.x, myState.z), depth = WL - ground;
@@ -1486,10 +1491,11 @@ function drawMap(now) {
   }
   g.fillStyle = '#ff9a3c'; for (const b of buildData.values()) if (b.type === 'campfire') { g.beginPath(); g.arc(X(b.x), Z(b.z), 6, 0, 7); g.fill(); }
   g.fillStyle = '#7fd0ff'; for (const o of others.values()) { g.beginPath(); g.arc(X(o.x), Z(o.z), 8, 0, 7); g.fill(); }
+  story.map(g, X, Z, N);
   g.save(); g.translate(X(myState.x), Z(myState.z)); g.rotate(Math.PI - yaw);
   g.fillStyle = '#fffce6'; g.strokeStyle = '#12241b'; g.lineWidth = 4; g.beginPath(); g.moveTo(0, -18); g.lineTo(12, 14); g.lineTo(0, 8); g.lineTo(-12, 14); g.closePath(); g.stroke(); g.fill(); g.restore();
   const b = roomAt(myState.x, myState.z), dy = b ? (mv.feet || 0) - b.Y : 0;
-  $('maplabel').textContent = nearChest(myState.x, mv.feet, myState.z) ? 'F · Open chest' : b && indoors(myState.x, myState.z) ? `${['Inn', 'Smithy', 'Merchant', 'Brewery'][b.v]} · Floor ${dy > 6 ? 3 : dy > 3 ? 2 : 1}` : mapFull ? 'M · Close map' : "King's Road · M";
+  $('maplabel').textContent = b && indoors(myState.x, myState.z) ? `${['Inn', 'Smithy', 'Merchant', 'Brewery'][b.v]} · Floor ${dy > 6 ? 3 : dy > 3 ? 2 : 1}` : mapFull ? 'M · Close map' : "King's Road · M";
 }
 function frame(now) {
   requestAnimationFrame(frame);
@@ -1631,6 +1637,10 @@ function frame(now) {
     if (u.life <= 0) { scene.remove(p); particles.splice(i, 1); }
   }
   updateRooms(dt, cx, cy, cz, [{ x: cx, y: cy, z: cz }, ...[...others.values()].map(o => ({ x: o.x, y: o.ty || 0, z: o.z }))]);
+  story.update(dt, now, myState.x, mv.feet ?? cy, myState.z, lastMe, myState.dead);
+  const by = story.near, chest = !by && nearChest(myState.x, mv.feet, myState.z);
+  const ask = story.open || myState.dead ? '' : by ? (by.act ? by.label : by.id === 'barkling' ? 'Face it' : 'Talk to ' + by.name) : chest ? 'Open chest' : '';
+  if (ask !== promptText) { promptText = ask; $('prompt').innerHTML = ask ? `<b>F</b> ${ask}` : ''; }
   drawMap(now);
   lighting(dt, now);
   weatherParticles(dt);
@@ -1638,6 +1648,8 @@ function frame(now) {
 }
 
 // ---------- start ----------
+story = createStory({ scene, loader: gltfLoader, rangers, send, label, audio, clothify, barkMat, faceMats,
+  onOpen() { document.exitPointerLock?.(); dragLook = false; for (const k in keys) keys[k] = false; } });
 try { $('name').value = localStorage.getItem('hw-name') || ''; $('quality').value = HIGH ? 'high' : 'low'; } catch {}
 $('name').focus();
 $('quality').onchange = () => { try { localStorage.setItem('hw-quality', $('quality').value); } catch {} location.reload(); };

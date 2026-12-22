@@ -23,20 +23,21 @@
   .bar { height: 14px; background: #3a1414; border-radius: 7px; overflow: hidden; margin: 4px 0 10px; }
   .bar div { height: 100%; background: linear-gradient(90deg, #c0392b, #e74c3c); transition: width 0.2s; }
   .row { display: flex; gap: 16px; font-size: 15px; }
-  #clock { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); padding: 8px 18px; font-size: 18px; }
-  #crafts { position: absolute; right: 16px; bottom: 16px; padding: 10px; pointer-events: auto; width: 270px; }
-  .craft button { display: block; width: 100%; text-align: left; margin: 4px 0; padding: 7px 9px; background: #231d2e; color: #f3e9d2; border: 1px solid #3c3350; border-radius: 6px; font-size: 13px; }
-  .craft button:hover { background: #33294a; }
-  .craft button.off { opacity: 0.45; }
-  #mapbox { position: absolute; left: 16px; top: 16px; width: clamp(110px, 15vw, 190px); border: 2px solid #6b5a3c; border-radius: 6px; overflow: hidden; background: #14100c; color: #e6d3a5; font: 600 12px Georgia, serif; text-align: center; box-shadow: 0 4px 22px #000a; }
-  #mapbox canvas { display: block; width: 100%; aspect-ratio: 1; } #maplabel { padding: 5px; }
+  #clock { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); padding: 3px 9px; font-size: 11px; background: rgba(18,13,9,.55); border: 0; border-radius: 3px; box-shadow: none; }
+  #crafts { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 3px; pointer-events: auto; background: none; border: 0; box-shadow: none; padding: 0; }
+  .craft button { position: relative; width: 32px; height: 32px; padding: 0; background: linear-gradient(180deg, rgba(24,18,12,.62), rgba(12,9,6,.74)); border: 1px solid rgba(120,92,54,.45); border-radius: 3px; color: #d8cbac; }
+  .craft button .ico { width: 24px; height: 24px; vertical-align: middle; } .craft button b { position: absolute; left: 2px; top: 0; font: 8px Georgia, serif; opacity: .7; }
+  .craft button:hover { border-color: #c79a52; } .craft button.off > .ico { filter: grayscale(.7) brightness(.5); } .craft button.owned { border-color: #c79a52; box-shadow: inset 0 0 8px #c79a5255; }
+  .craft .tip { display: none; position: absolute; right: 0; bottom: 37px; white-space: nowrap; padding: 4px 7px; font-size: 10px; line-height: 1.6; text-align: left; background: #14100cf0; border: 1px solid #5b4329; border-radius: 3px; } .craft button:hover .tip { display: block; } .craft button .tip .ico { width: 13px; height: 13px; vertical-align: -3px; }
+  #mapbox { position: absolute; left: 16px; top: 16px; width: clamp(76px, 9vw, 120px); border: 1px solid #6b5a3c; border-radius: 3px; overflow: hidden; background: #14100c; color: #e6d3a5; font: 9px Georgia, serif; text-align: center; box-shadow: 0 4px 22px #000a; }
+  #mapbox canvas { display: block; width: 100%; aspect-ratio: 1; } #maplabel { padding: 2px; }
   #mapbox.full { width: min(76vw, 76vh); left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 20; }
-  #log { position: absolute; left: 16px; top: calc(16px + clamp(110px, 15vw, 190px) + 36px); width: min(380px, 60vw); font-size: 14px; line-height: 1.45; text-shadow: 0 1px 3px #000; }
+  #log { position: absolute; left: 16px; top: calc(16px + clamp(76px, 9vw, 120px) + 26px); width: min(260px, 50vw); font-size: 11px; line-height: 1.4; text-shadow: 0 1px 3px #000; }
   #log div { animation: fade 9s forwards; }
   @keyframes fade { 0%,75% { opacity: 1 } 100% { opacity: 0 } }
-  #banner { position: absolute; top: 22%; width: 100%; text-align: center; font-size: 34px; color: #e9c46a; text-shadow: 0 0 20px #000, 0 2px 4px #000; opacity: 0; transition: opacity 0.6s; }
-  #roster { position: absolute; right: 16px; top: 16px; padding: 10px 14px; font-size: 13px; min-width: 170px; }
-  #dead { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; font-size: 40px; color: #e74c3c; background: rgba(60,0,0,0.45); text-shadow: 0 2px 8px #000; }
+  #banner { position: absolute; top: 22%; width: 100%; text-align: center; font-size: 20px; color: #e9c46a; text-shadow: 0 0 20px #000, 0 2px 4px #000; opacity: 0; transition: opacity 0.6s; }
+  #roster { position: absolute; right: 16px; top: 16px; padding: 3px 7px; font-size: 10px; text-align: right; background: none; border: 0; box-shadow: none; text-shadow: 0 1px 2px #000; } #roster .gone { opacity: .5; text-decoration: line-through; }
+  #dead { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; font-size: 26px; color: #e74c3c; background: rgba(60,0,0,0.45); text-shadow: 0 2px 8px #000; }
   .mini { height: 7px; margin: 3px 0 6px; background: #1d1d26; border-radius: 4px; overflow: hidden; }
   .mini div { height: 100%; transition: width 0.3s; }
   .lbl { font-size: 12px; opacity: 0.85; display: flex; justify-content: space-between; }
@@ -45,48 +46,32 @@
   #join select { margin-top: 10px; width: 100%; padding: 9px; border-radius: 8px; background: #1a1622; color: #fff; border: 1px solid #555; font-family: inherit; font-size: 15px; }
   #hurt { position: absolute; inset: 0; box-shadow: inset 0 0 160px rgba(200,0,0,0.0); transition: box-shadow 0.25s; }
   #chat { position: absolute; left: 16px; bottom: 150px; width: 300px; display: none; pointer-events: auto; padding: 8px; border-radius: 6px; border: 1px solid #555; background: rgba(0,0,0,0.7); color: #fff; font-family: inherit; font-size: 14px; }
-  #hint { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); font-size: 13px; opacity: 0.75; text-shadow: 0 1px 3px #000; }
+  #hint { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); font-size: 10px; opacity: 0.7; width: 44vw; text-align: center; text-shadow: 0 1px 3px #000; }
   #cross { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: rgba(255,255,255,0.6); }
 
-  /* ---- survival HUD: weathered leather and iron ---- */
-  #stats { position: absolute; left: 18px; bottom: 18px; width: 300px; padding: 14px 16px 12px; border-radius: 4px;
-    background: linear-gradient(180deg, rgba(28,22,16,.86), rgba(14,11,8,.9)), repeating-linear-gradient(45deg, rgba(255,255,255,.015) 0 2px, transparent 2px 5px);
-    border: 1px solid #4a3b28; box-shadow: inset 0 0 0 1px rgba(0,0,0,.6), inset 0 0 22px rgba(0,0,0,.7), 0 6px 18px rgba(0,0,0,.55); }
-  #stats::before { content: ''; position: absolute; inset: 4px; border: 1px dashed rgba(190,160,110,.18); border-radius: 2px; pointer-events: none; }
-  .vital { display: grid; grid-template-columns: 30px 1fr 38px; align-items: center; gap: 8px; margin: 6px 0; }
-  .vital svg { width: 26px; height: 26px; filter: drop-shadow(0 1px 2px #000); }
-  .vital .name { font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: #cdb892; opacity: .85; margin-bottom: 3px; }
-  .vital .val { font-size: 13px; text-align: right; color: #e8dcc0; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000; }
-  .gauge { position: relative; height: 10px; background: #0c0a08; border: 1px solid #3b2f20; box-shadow: inset 0 2px 4px rgba(0,0,0,.9); border-radius: 2px; overflow: hidden; }
-  .gauge div { height: 100%; transition: width .35s; box-shadow: inset 0 1px 0 rgba(255,255,255,.25), inset 0 -2px 3px rgba(0,0,0,.45); }
-  .gauge::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 9.5%, rgba(0,0,0,.55) 9.5% 10%); pointer-events: none; }
-  .vital.hp .gauge { height: 14px; }
-  .vital.low svg { animation: pulse .9s infinite; }
-  @keyframes pulse { 50% { transform: scale(1.18); filter: drop-shadow(0 0 6px #e74c3c); } }
-  #status { display: block; min-height: 16px; margin: 2px 0 6px; font-size: 12px; letter-spacing: 1px; text-transform: uppercase; color: #ff9a7a; text-shadow: 0 0 8px rgba(255,80,40,.5); }
-  .carry { display: flex; gap: 14px; padding-top: 8px; border-top: 1px solid rgba(190,160,110,.2); font-size: 14px; color: #e8dcc0; }
-  .carry span { opacity: .9 } .carry small { margin-left: auto; font-size: 11px; opacity: .55; letter-spacing: 1px; }
-  /* ---- backpack ---- */
-  #pack { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.55); pointer-events: auto; }
-  #pack.open { display: flex; }
-  .pack { display: grid; grid-template-columns: 220px 1fr; gap: 22px; padding: 22px 26px; width: min(760px, 94vw); border-radius: 6px; color: #e8dcc0;
-    background: radial-gradient(ellipse at 30% 20%, #4a3622, #23180f 70%); border: 2px solid #5b4329;
-    box-shadow: inset 0 0 0 3px #1a120a, inset 0 0 60px rgba(0,0,0,.75), 0 20px 60px rgba(0,0,0,.8); }
-  .pack h2 { grid-column: 1 / -1; margin: 0; font-size: 24px; letter-spacing: 3px; color: #e9c46a; text-shadow: 0 2px 4px #000; display: flex; justify-content: space-between; align-items: baseline; }
-  .pack h2 small { font-size: 12px; letter-spacing: 1px; color: #cdb892; opacity: .7; }
-  .pack h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: #cdb892; }
-  .equip { display: grid; gap: 8px; }
-  .eslot { display: flex; gap: 10px; align-items: center; padding: 8px; background: rgba(0,0,0,.35); border: 1px solid #5b4329; border-radius: 4px; font-size: 13px; }
-  .eslot .ic { width: 40px; height: 40px; display: grid; place-items: center; font-size: 24px; background: #120d08; border: 1px solid #3b2f20; border-radius: 3px; box-shadow: inset 0 2px 6px #000; }
-  .eslot em { display: block; font-style: normal; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; opacity: .55; }
-  .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 7px; }
-  .slot { position: relative; aspect-ratio: 1; display: grid; place-items: center; font-size: 28px; background: rgba(10,7,4,.65); border: 1px solid #3b2f20; border-radius: 3px; box-shadow: inset 0 2px 8px #000; }
-  .slot b { position: absolute; right: 4px; bottom: 2px; font-size: 13px; color: #fff; text-shadow: 0 1px 2px #000, 0 0 3px #000; }
-  .slot span { position: absolute; left: 0; right: 0; bottom: -1px; font-size: 9px; text-align: center; opacity: 0; }
-  .slot:hover { border-color: #e9c46a; } .slot:hover span { opacity: .8; }
-  .slot[title]:hover::after { content: attr(title); position: absolute; top: -24px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 12px; padding: 2px 7px; background: #120d08; border: 1px solid #5b4329; border-radius: 3px; z-index: 2; }
-  .packfoot { grid-column: 1 / -1; font-size: 12px; opacity: .6; text-align: center; }
-  @media (max-width: 700px) { #crafts, #roster { display: none; } #stats { width: 200px; } }
+  /* ---- survival HUD: small, weathered leather and iron ---- */
+  .ico { display: inline-block; width: 15px; height: 15px; background: center / contain no-repeat; vertical-align: -3px; filter: drop-shadow(0 1px 1px #000c); }
+  #stats { position: absolute; left: 12px; bottom: 12px; width: 128px; padding: 6px 8px 5px; border-radius: 3px; background: linear-gradient(180deg, rgba(24,18,12,.62), rgba(12,9,6,.74)); box-shadow: inset 0 0 0 1px rgba(120,92,54,.35), 0 2px 8px #0008; }
+  .vital { display: grid; grid-template-columns: 17px 1fr 18px; align-items: center; gap: 5px; margin: 2px 0; }
+  .vital .ico { width: 17px; height: 17px; }
+  .vital .val { font-size: 9px; text-align: right; color: #d8cbac; font-variant-numeric: tabular-nums; }
+  .gauge { height: 4px; background: #0b0907; box-shadow: 0 0 0 1px #3b2f20; border-radius: 1px; overflow: hidden; }
+  .gauge div { height: 100%; transition: width .35s; box-shadow: inset 0 1px 0 rgba(255,255,255,.22); }
+  .vital.low .ico { animation: pulse .9s infinite; }
+  @keyframes pulse { 50% { transform: scale(1.2); filter: drop-shadow(0 0 4px #e74c3c); } }
+  #status { display: block; font-size: 9px; letter-spacing: .5px; color: #ff9a7a; } #status:empty { display: none; }
+  .carry { display: flex; justify-content: space-between; margin-top: 4px; padding-top: 4px; border-top: 1px solid rgba(190,160,110,.18); font-size: 10px; color: #e8dcc0; }
+  .carry b { font-weight: 400; margin-left: 1px; }
+  #quest { position: absolute; right: 12px; top: 58px; width: 168px; font-size: 10px; line-height: 1.45; text-align: right; color: #d8cbac; text-shadow: 0 1px 2px #000, 0 0 4px #000; }
+  #quest b { display: block; font-size: 11px; color: #e3b75a; font-weight: 600; } #quest .done { opacity: .5; text-decoration: line-through; } #quest i { font-style: normal; opacity: .75; }
+  #prompt { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); font-size: 11px; color: #f0e4c8; text-shadow: 0 1px 2px #000, 0 0 5px #000; white-space: nowrap; }
+  #prompt b, #talk .opts b { display: inline-block; min-width: 13px; margin-right: 5px; padding: 0 3px; border: 1px solid #a98650; border-radius: 2px; background: #14100ccc; font: 9px/13px Georgia, serif; text-align: center; color: #e3b75a; }
+  #talk, #journal { position: absolute; left: 50%; transform: translateX(-50%); display: none; pointer-events: auto; background: linear-gradient(180deg, rgba(26,19,13,.94), rgba(14,10,7,.96)); box-shadow: inset 0 0 0 1px rgba(150,116,68,.45), 0 6px 24px #000a; border-radius: 3px; color: #e8dcc0; }
+  #talk { bottom: 74px; width: min(400px, 88vw); padding: 10px 14px; z-index: 15; } #talk.show { display: block; }
+  #talk .who, #journal h3 { margin: 0; font-size: 12px; font-weight: 600; color: #e3b75a; } #talk p { margin: 3px 0 8px; font-size: 13px; line-height: 1.45; } #talk .nar { font-style: italic; color: #cbbd9c; } #talk .perm { display: block; margin: -4px 0 8px; font-size: 10px; color: #e09a72; }
+  #talk .opts button { display: block; width: 100%; margin: 2px 0 0; padding: 4px 6px; text-align: left; font: 12px Georgia, serif; color: #e8dcc0; background: rgba(120,92,54,.14); border: 0; border-radius: 2px; cursor: pointer; } #talk .opts button:hover:not(:disabled), #talk .opts button:focus-visible { background: rgba(170,130,72,.34); } #talk .opts button:disabled { opacity: .5; cursor: default; } #talk em { font-size: 10px; opacity: .8; }
+  #journal { top: 50%; transform: translate(-50%, -50%); width: min(340px, 84vw); max-height: 66vh; overflow: auto; padding: 14px 18px; z-index: 14; } #journal.open { display: block; } #journal p { margin: 7px 0; font-size: 12px; line-height: 1.45; } #journal small { font-size: 10px; opacity: .6; }
+  @media (max-width: 700px) { #roster { display: none; } }
 </style>
 <script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/" } }</script>
 </head>
@@ -99,7 +84,7 @@
   <button id="play">Enter the forest</button>
   <div class="keys">
     <b>WASD</b> move · <b>Shift</b> sprint · <b>Mouse</b> look (click to lock)<br>
-    <b>Left click</b> attack or chop · <b>Space</b> jump / swim up · <b>C / Ctrl</b> crouch, slide (while sprinting), roll (just before landing), dive · <b>E</b> climb · <b>Alt</b> dodge · <b>Q / R</b> lean · <b>M</b> map · <b>F</b> open chest · <b>Tab / I</b> backpack<br>
+    <b>Left click</b> attack or chop · <b>Space</b> jump / swim up · <b>C / Ctrl</b> crouch, slide (while sprinting), roll (just before landing), dive · <b>E</b> climb · <b>Alt</b> dodge · <b>Q / R</b> lean · <b>M</b> map · <b>F</b> talk, examine, open · <b>J</b> journal<br>
     <b>1</b> axe · <b>2</b> sword · <b>3</b> armour · <b>4</b> campfire · <b>5</b> wall · <b>6</b> shelter · <b>Enter</b> chat<br>Rain soaks you, cold makes you ill. Chop ferns for fibre. Make camp: build a campfire and a shelter together. Campfires warm and dry you; a shelter keeps the weather off.
   </div>
   <div class="keys" style="font-size:11px;opacity:.55;margin-top:10px">Monster models by Quaternius (quaternius.com). "Animated Wizard" by Quaternius, licensed CC-BY 3.0. Textures from Poly Haven (CC0).</div>
@@ -114,23 +99,21 @@
   <div id="clock" class="panel">Day 1</div>
   <div id="roster" class="panel"></div>
   <div id="stats">
-    <div class="vital hp" id="v-hp"><svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.2 3 4.5 6.6 4.5c2.1 0 3.5 1.2 4.4 2.6.9-1.4 2.3-2.6 4.4-2.6 3.6 0 5.7 3.7 4.2 7.2C19.5 16.4 12 21 12 21z" fill="#c0392b" stroke="#1a0f08" stroke-width="1"/></svg><div><div class="name">Health</div><div class="gauge"><div id="hpbar" style="width:100%;background:linear-gradient(180deg,#d9483a,#7d1a12)"></div></div></div><div class="val" id="hptext">100</div></div>
-    <div class="vital" id="v-warm"><svg viewBox="0 0 24 24"><path d="M12 2c1 4 5 6 5 11a5 5 0 0 1-10 0c0-2.4 1.2-3.8 2.3-5 .2 1.8 1 2.8 2 3.2C11 8.5 10.6 5 12 2z" fill="#e8892c" stroke="#1a0f08" stroke-width="1"/></svg><div><div class="name">Warmth</div><div class="gauge"><div id="warmbar" style="width:100%;background:linear-gradient(90deg,#3f7fb0,#e8892c)"></div></div></div><div class="val" id="warmval">100</div></div>
-    <div class="vital" id="v-wet"><svg viewBox="0 0 24 24"><path d="M12 2.5S5.5 10 5.5 14.5a6.5 6.5 0 0 0 13 0C18.5 10 12 2.5 12 2.5z" fill="#4f93c9" stroke="#1a0f08" stroke-width="1"/></svg><div><div class="name">Dampness</div><div class="gauge"><div id="wetbar" style="width:0;background:linear-gradient(180deg,#5aa3d8,#1f4f78)"></div></div></div><div class="val" id="wetval">0</div></div>
-    <div class="vital" id="v-sick"><svg viewBox="0 0 24 24"><path d="M12 6.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM11 1h2v4h-2zM11 19h2v4h-2zM1 11h4v2H1zM19 11h4v2h-4zM4 5.4l1.4-1.4 2.9 2.9-1.4 1.4zM15.7 17.1l1.4-1.4 2.9 2.9-1.4 1.4zM4 18.6l2.9-2.9 1.4 1.4-2.9 2.9zM15.7 6.9l2.9-2.9 1.4 1.4-2.9 2.9z" fill="#8fae4a" stroke="#1a0f08" stroke-width="1"/></svg><div><div class="name">Illness</div><div class="gauge"><div id="sickbar" style="width:0;background:linear-gradient(180deg,#a8c35a,#4b5f1e)"></div></div></div><div class="val" id="sickval">0</div></div>
-    <div class="vital" id="v-stam"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6z" fill="#d9c34a" stroke="#1a0f08"/></svg><div><div class="name">Stamina</div><div class="gauge"><div id="stambar" style="width:100%;background:linear-gradient(180deg,#e0cf5a,#7a6a14)"></div></div></div><div class="val"></div></div>
-    <div class="vital" id="v-oxy" style="display:none"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="5" fill="#9fd8ff" stroke="#1a0f08"/><circle cx="16" cy="7" r="3.5" fill="#9fd8ff" stroke="#1a0f08"/></svg><div><div class="name">Breath</div><div class="gauge"><div id="oxybar" style="width:100%;background:linear-gradient(180deg,#bfe6ff,#2f6f9a)"></div></div></div><div class="val"></div></div>
+    <div class="vital" id="v-hp"><i class="ico heart"></i><div class="gauge"><div id="hpbar" style="width:100%;background:linear-gradient(90deg,#c23a2c,#7d1a12)"></div></div><div class="val" id="hptext"></div></div>
+    <div class="vital" id="v-warm"><i class="ico flame"></i><div class="gauge"><div id="warmbar" style="width:100%;background:linear-gradient(90deg,#8a4a18,#e8892c)"></div></div><div class="val" id="warmval"></div></div>
+    <div class="vital" id="v-wet"><i class="ico drop"></i><div class="gauge"><div id="wetbar" style="width:0%;background:linear-gradient(90deg,#2f6d9c,#5aa3d8)"></div></div><div class="val" id="wetval"></div></div>
+    <div class="vital" id="v-sick"><i class="ico vial"></i><div class="gauge"><div id="sickbar" style="width:0%;background:linear-gradient(90deg,#4b5f1e,#a8c35a)"></div></div><div class="val" id="sickval"></div></div>
+    <div class="vital" id="v-stam"><i class="ico stamina"></i><div class="gauge"><div id="stambar" style="width:100%;background:linear-gradient(90deg,#7a6a14,#d3bf4c)"></div></div><div class="val"></div></div>
+    <div class="vital" id="v-oxy" style="display:none"><i class="ico breath"></i><div class="gauge"><div id="oxybar" style="width:100%;background:linear-gradient(90deg,#2f6f9a,#bfe6ff)"></div></div><div class="val"></div></div>
     <span id="status"></span>
-    <div class="carry"><span>🪵 <b id="wood">0</b></span><span>🪨 <b id="stone">0</b></span><span>🌿 <b id="fibre">0</b></span><span>💀 <b id="kills">0</b></span><small>TAB · BACKPACK</small></div>
+    <div class="carry"><span><i class="ico wood"></i><b id="wood">0</b></span><span><i class="ico stone"></i><b id="stone">0</b></span><span><i class="ico fibre"></i><b id="fibre">0</b></span><span><i class="ico skull"></i><b id="kills">0</b></span></div>
     <div style="display:none" id="gear"></div>
   </div>
-  <div id="pack"><div class="pack">
-    <h2>BACKPACK <small>Tab or I to close</small></h2>
-    <div><h3>Equipped</h3><div class="equip" id="equip"></div></div>
-    <div><h3>Carried</h3><div class="grid" id="slots"></div></div>
-    <div class="packfoot" id="packfoot"></div>
-  </div></div>
   <div id="crafts" class="panel craft"></div>
+  <div id="quest"></div>
+  <div id="prompt"></div>
+  <div id="talk"></div>
+  <div id="journal"></div>
   <input id="chat" maxlength="120" placeholder="Say something…">
   <div id="dead">You were slain…</div>
   <div id="hint">Move the mouse to look (click first, or hold a mouse button and drag) · chop trees for wood, rocks for stone, ferns for fibre</div>

@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { HALF, MONSTERS, RECIPES, YIELD, DAY_LENGTH, WEATHERS, WATER, height, waterAt, biome, BIOME_TREES, reserved, solidAt, groundAt, indoors, CHESTS, CHEST_LOOT } from './public/shared.js';
+import { makeQuest } from './quest.js';
+import { HOUSES, HALF, MONSTERS, RECIPES, YIELD, DAY_LENGTH, WEATHERS, WATER, height, waterAt, biome, BIOME_TREES, reserved, solidAt, groundAt, indoors, CHESTS, CHEST_LOOT } from './public/shared.js';
 
 const PORT = process.env.PORT || 3000;
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
@@ -77,6 +78,16 @@ function broadcast(msg) { const s = JSON.stringify(msg); for (const p of players
 const resInfo = r => ({ id: r.id, type: r.type, x: r.x, z: r.z, s: r.s, gone: r.gone > 0 });
 const buildInfo = b => ({ id: b.id, type: b.type, x: b.x, z: b.z, ry: b.ry, hp: b.hp, owner: b.owner });
 
+// ---------- story ----------
+const quest = makeQuest({
+  send, broadcast, players, monsters, save: () => saveWorld(),
+  stormyNight() {
+    const hour = (clock % DAY_LENGTH) / DAY_LENGTH; if (!isNight()) clock += (0.64 - hour) * DAY_LENGTH;
+    weather.prev = weather.type; weather.type = 'storm'; weather.blend = 0; weather.timer = 150;
+  },
+  spawnAt(type, x, z, tag) { const id = nextId++, d = MONSTERS[type]; monsters.set(id, { id, type, x, z, ry: 0, hp: d.hp, maxHp: d.hp, cd: 0, target: 0, wx: x, wz: z, wanderT: 0, anim: 0, quest: tag }); },
+});
+
 // ---------- connections ----------
 wss.on('connection', ws => {
   let me = null;
@@ -90,6 +101,7 @@ wss.on('connection', ws => {
       restoreProfile(me);
       players.set(id, me);
       send(ws, { t: 'welcome', id, resources: [...resources.values()].map(resInfo), builds: [...builds.values()].map(buildInfo), day });
+      quest.greet(me);
       broadcast({ t: 'msg', text: `${me.name} has entered Hollowwood.` });
       return;
     }
@@ -100,6 +112,8 @@ wss.on('connection', ws => {
       if (Math.hypot(nx - me.x, nz - me.z) < 6) { me.x = nx; me.z = nz; }
       me.ry = +m.ry || 0; me.anim = m.moving ? 1 : 0; me.pose = Math.max(0, Math.min(15, m.pose | 0));
       me.y = Number.isFinite(+m.y) ? Math.max(-60, Math.min(120, +m.y)) : 0;   // feet height, so others see you upstairs
+    } else if (m.t === 'story') {
+      quest.act(me, String(m.act || ''));
     } else if (m.t === 'loot' && !me.dead) {
       const c = CHESTS.find(c => c.id === m.id);
       if (!c || Math.hypot(c.x - me.x, c.z - me.z) > 2.6 || Math.abs((me.y || 0) - c.y) > 2) return;
@@ -124,6 +138,8 @@ wss.on('connection', ws => {
       if (process.env.HW_DEBUG && text.startsWith('/weather ') && WEATHERS[text.slice(9)]) {
         weather.prev = weather.type; weather.type = text.slice(9); weather.blend = 0.99; weather.timer = 300; return;
       }
+      if (process.env.HW_DEBUG && text.startsWith('/quest ')) return quest.debug(text.slice(7));
+      if (process.env.HW_DEBUG && text === '/give') { me.wood += 30; me.stone += 30; me.fibre += 30; return; }
       if (process.env.HW_DEBUG && /^\/time \d+$/.test(text)) { // hour of day, 0-23
         clock = (day - 1) * DAY_LENGTH + (((+text.slice(6) - 6 + 24) % 24) / 24) * DAY_LENGTH; return;
       }
@@ -187,7 +203,7 @@ function playerAttack(p) {
 }
 
 function killMonster(m, killer) {
-  monsters.delete(m.id);
+  monsters.delete(m.id); if (m.quest) quest.killed(m);
   const def = MONSTERS[m.type];
   killer.kills += def.xp;
   killer.wood += def.boss ? 20 : Math.floor(rand(0, 2));
@@ -248,6 +264,7 @@ function pickType() {
 let spawnTimer = 0;
 function tick(dt) {
   const prevNight = isNight();
+  quest.tick(dt);
   clock += dt;
   if (clock >= DAY_LENGTH * day + DAY_LENGTH * 0.3) {
     day++;
@@ -280,7 +297,7 @@ function tick(dt) {
     const x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
     broadcast({ t: 'lightning', x, z });
     for (const q of alive) if (Math.hypot(q.x - x, q.z - z) < 5) hurtPlayer(q, 45, { type: 'lightning bolt' });
-    for (const m of monsters.values()) if (Math.hypot(m.x - x, m.z - z) < 5) { m.hp -= 80; if (m.hp <= 0) { monsters.delete(m.id); broadcast({ t: 'die', mid: m.id, x: m.x, z: m.z }); } }
+    for (const m of monsters.values()) if (Math.hypot(m.x - x, m.z - z) < 5) { m.hp -= 80; if (m.hp <= 0) { monsters.delete(m.id); if (m.quest) quest.killed(m); broadcast({ t: 'die', mid: m.id, x: m.x, z: m.z }); } }
   }
 
   // spawning
@@ -410,7 +427,7 @@ function tick(dt) {
     p.atkCd -= dt;
     if (p.dead) {
       p.dead -= dt;
-      if (p.dead <= 0) { p.dead = 0; p.hp = p.maxHp; p.warmth = 100; p.wet = 0; p.sick = 0; p.x = rand(-5, 5); p.z = rand(-5, 5); send(p.ws, { t: 'respawn', x: p.x, z: p.z }); }
+      if (p.dead <= 0) { p.dead = 0; p.hp = p.maxHp; p.warmth = 100; p.wet = 0; p.sick = 0; if (quest.safehouse(p)) { p.x = HOUSES[0].X + 0.6; p.z = HOUSES[0].Z + HOUSES[0].face * 1.6; } else { p.x = rand(-5, 5); p.z = rand(-5, 5); } send(p.ws, { t: 'respawn', x: p.x, z: p.z }); }
       continue;
     }
     const nearFire = fires.some(f => Math.hypot(f.x - p.x, f.z - p.z) < 7);
@@ -500,7 +517,7 @@ function restoreProfile(p) {
 }
 function saveWorld() {
   for (const p of players.values()) storeProfile(p);
-  const data = { version: 1, savedAt: new Date().toISOString(), clock, day, weather: weather.type,
+  const data = { version: 1, savedAt: new Date().toISOString(), clock, day, weather: weather.type, quest: quest.dump(),
     builds: [...builds.values()], profiles: Object.fromEntries(profiles) };
   return writeSave(JSON.stringify(data)).catch(e => console.error('Save failed:', e.message));
 }
@@ -547,6 +564,7 @@ async function loadWorld() {
     const id = nextId++;
     builds.set(id, { id, type: b.type, x: clampW(b.x), z: clampW(b.z), ry: +b.ry || 0, hp: +b.hp || 100, owner: String(b.owner || '') });
   }
+  quest.load(d.quest);
   for (const [k, v] of Object.entries(d.profiles || {})) if (v && typeof v === 'object') profiles.set(k, v);
   console.log(`Loaded save: day ${day}, ${builds.size} builds, ${profiles.size} players.`);
 }

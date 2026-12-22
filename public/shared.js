@@ -105,6 +105,8 @@ function pad(x, z) {
 // true where nothing should grow: road, plots, castle drive and the forest track
 export function reserved(x, z, r = 0) {
   if (z > 45 || z < -165) return false;
+  // village green: bell tower, common table, workshop
+  if (Math.hypot(x - 6, z - 14) < 4 + r || Math.hypot(x - 5, z + 8) < 4 + r || Math.hypot(x - 26, z + 7) < 3 + r) return true;
   return Math.abs(z - roadZ(x)) < 3.35 + r || pad(x, z)[0] < r + 1 || (z >= -160 && z <= 4 && Math.abs(x - JUNCTION) < 3 + r)
     || (Math.abs(x - CASTLE_X) < 4 + r && z < 8 && z > -24);
 }
@@ -136,6 +138,7 @@ export const SOLIDS = [];
     box(X, Z, (wide - 0.52) * 2, (deep - 0.55) * 2); SOLIDS.at(-1).house = true;   // players may walk in; monsters may not
     if (v === 1 || v === 3) for (const k of [-1, 1]) box(X + k * wide, Z + f * (deep + 2.24), 0.3, 0.3);
   });
+  for (const a of [-1, 1]) for (const b of [-1, 1]) box(6 + a * 1.5, 14 + b * 1.5, 0.4, 0.4);   // bell tower legs
   for (const s of [-1, 1]) box(BRIDGE.mid, s * 2.13, BRIDGE.span * 2 + 2, 0.2);
   const { x: cx, z: cz } = CASTLE;
   for (const s of [-1, 1]) { box(cx + s * 7, cz + 12, 10, 1.1); box(cx + s * 12, cz, 1.1, 24); box(cx + s * 8, cz + 8, 7, 7); }
@@ -192,6 +195,7 @@ export const WEATHERS = {
 export const MONSTERS = {
   wolf:   { hp: 30,  speed: 9,   dmg: 8,  range: 2.2, cd: 0.9, aggro: 45, size: 1.0, xp: 1 },
   goblin: { hp: 40,  speed: 6.5, dmg: 10, range: 2.0, cd: 1.1, aggro: 40, size: 0.9, xp: 1 },
+  barkling: { hp: 60, speed: 7, dmg: 9,  range: 1.9, cd: 1.0, aggro: 45, size: 0.8, xp: 2 },
   troll:  { hp: 160, speed: 3.8, dmg: 28, range: 3.2, cd: 2.0, aggro: 35, size: 2.2, xp: 4 },
   witch:  { hp: 55,  speed: 5,   dmg: 14, range: 22,  cd: 2.2, aggro: 50, size: 1.1, xp: 2, ranged: true },
   ogre:   { hp: 600, speed: 4.5, dmg: 40, range: 4.2, cd: 2.4, aggro: 70, size: 3.6, xp: 15, boss: true },
