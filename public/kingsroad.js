@@ -1,7 +1,7 @@
 // The King's Road and Timber Village: James's script, adapted to Hollowwood's shared world.
 // Road, plots, bridge height and solid walls come from shared.js so the server and every player agree.
 import * as THREE from 'three';
-import { height, groundAt, roadZ, roadProfile, BRIDGE, LOTS as lots, CASTLE_X, CROFT_X } from './shared.js';
+import { height, groundAt, GIANTS, CHESTS, roadZ, roadProfile, BRIDGE, LOTS as lots, CASTLE_X, CROFT_X } from './shared.js';
 const tau=Math.PI*2,abs=Math.abs,sin=Math.sin,cos=Math.cos;
 const sat=x=>Math.max(0,Math.min(1,x)),blend=(a,b,t)=>a+(b-a)*t;
 const smooth=x=>{x=sat(x);return x*x*(3-2*x)};
@@ -56,7 +56,7 @@ const w={T:THREE,kr:null,scene:null,getGroundHeight:groundAt,
  function init(w){
    if(w.kr)return w.kr;
    const T=w.T,meshes={},mats={},objects=[];
-   const state=w.kr={meshes,mats,objects,boxes:[],carts:[],clock:{value:0}};
+   const state=w.kr={meshes,mats,objects,homes:[],loot:[],boxes:[],carts:[],clock:{value:0}};
    for(const name of ['bark','stone','timber','spruce','pine','birch']){
      const cut=['spruce','pine','birch'].includes(name);
      mats[name]=new T.MeshStandardMaterial({map:texture(w,name),roughness:.97,
@@ -147,6 +147,8 @@ const w={T:THREE,kr:null,scene:null,getGroundHeight:groundAt,
    painted('lime','#e0ceaa','plaster');painted('red','#9b5341','roof');
    painted('oak','#6c5140','roof');painted('slate','#5d5550','roof');
    painted('lit','#ffd889','glass');painted('dark','#303b3e','glass');
+   mat('fire',()=>new T.MeshBasicMaterial({color:0xffffff,toneMapped:false}));
+   if(!s.meshes.flame)s.meshes.flame=new T.ConeGeometry(.5,1,7);
    if(!s.meshes.cask)s.meshes.cask=new T.CylinderGeometry(.46,.46,1,12);
    for(let index=0;index<lots.length;index++){
      const [X,face,v]=lots[index],Z=road(X,q)-face*12,Y=roadProfile(X,q);
@@ -176,8 +178,190 @@ const w={T:THREE,kr:null,scene:null,getGroundHeight:groundAt,
      }
      // Rough stone plinth and a jettied storey above the street.
      const a=wide-.52,d=deep-.55;
-     block(X,Y+1.6,Z,a*2,3.3,d*2);
-     box('lime',0,1.61,0,2*a,3.22,2*d,plaster);
+          // A hollow shell with a continuous route from the threshold to every landing.
+     const home={X,Y,Z,a,d,wide,deep,face,floors,v,q,index,steps:[],door:null,open:0};
+     s.homes.push(home);
+     const localBlock=(x,y,z,l,h,b)=>block(X+face*x,Y+y,Z+face*z,l,h,b);
+     const plank=(x,y,z,l,h,b,c=0x986941)=>box('timber',x,y,z,l,h,b,c);
+     const solid=(x,y,z,l,h,b,c)=>{plank(x,y,z,l,h,b,c);localBlock(x,y,z,l,h,b)};
+     const barrel=(x,y,z,r=.42)=>{
+       box('timber',x,y+r,z,r*2,r*2,r*2,0xaa7642,0,0,'cask');
+       for(const h of [.34,1.65])box('stone',x,y+r*h,z,r*2.1,.065,r*2.1,0x363338,0,0,'cask');
+     };
+     const flame=(x,y,z)=>{
+       box('stone',x,y+.03,z,.21,.05,.21,0xb29151,0,0,'cask');
+       box('lime',x,y+.135,z,.085,.2,.085,0xffe4ae,0,0,'cask');
+       box('fire',x,y+.3,z,.07,.16,.07,0xffd070,0,0,'flame');
+     };
+     function table(x,y,z,l,b){
+       plank(x,y+.79,z,l,.12,b);
+       for(const k of [-1,1])for(const m of [-1,1])plank(x+k*(l/2-.12),y+.38,z+m*(b/2-.1),.105,.77,.105,trim);
+       localBlock(x,y+.42,z,l,.84,b);
+       flame(x,y+.86,z);
+     }
+     const floorY=n=>n===0?.12:3.3+(n-1)*3;
+     for(let n=0;n<floors;n++){
+       const y=floorY(n),H=n?3:3.18,L=n?wide:a,D=n?deep:d;
+       const wall=(x,z,l,b)=>{
+         box('lime',x,y+H/2,z,l,H,b,plaster);localBlock(x,y+H/2,z,l,H,b);
+       };
+       for(const k of [-1,1]){
+         wall(k*L,0,.18,2*D);wall(k*(L+.87)/2,D,L-.87,.18);
+         if(!n)plank(k*.86,1.39,d,.15,2.78,.46,trim);
+       }
+       wall(0,-D,2*L,.18);
+       if(n)wall(0,D,1.76,.18);
+       else {box('lime',0,2.95,d,1.76,.7,.18,plaster);plank(0,2.64,d,1.91,.22,.48,trim)}
+       // Individual boards stop at the stair opening.
+       const hole=n===1?a-.88:-a+.88;
+       const boards=Math.ceil(2*L/.32),bw=2*L/boards;
+       for(let j=0;j<boards;j++){
+         const x=-L+(j+.5)*bw,c=rnd()>.5?0x906443:0x815338;
+         if(n&&abs(x-hole)<.81){
+           for(const k of [-1,1])plank(x,y-.077,k*(D+2)/2,bw-.004,.15,D-2,c);
+         }else plank(x,y-.077,0,bw-.004,.15,2*D,c);
+       }
+       for(const k of [-1,1]){
+         plank(0,y+H-.22,k*(D-.54),L*2,.21,.25,oak);
+         for(const side of [-1,1]){
+           const xx=k*L*.75;
+           plank(xx,y+1.59,side*(D-.105),1.26,1.61,.08,trim);
+           box('lit',xx,y+1.59,side*(D-.16),1.06,1.42,.05);
+           plank(xx,y+.8,side*(D-.22),1.35,.09,.32);
+         }
+       }
+       // Rug with woven border, separate from the floor.
+       box('lime',0,y+.009,0,2.1,.012,3.84,0x873535);
+       for(const k of [-1,1])box('lime',k*.89,y+.018,0,.064,.009,3.56,0xe0b568);
+       if(n<floors-1){
+         const sign=n?-1:1,x=sign*(a-.88),dy=floorY(n+1)-y;
+         home.steps.push({x,y,dy});
+         for(let j=0;j<18;j++){
+           const h=(j+1)*dy/18,z=2-4*(j+.5)/18;
+           plank(x,y+h-.088,z,1.36,.176,.23,0xa5794d);
+           if(j%3===0)plank(x-sign*.68,y+h+.4,z,.07,.86,.07,trim);
+         }
+         for(const k of [-1,1])box('timber',x+k*.66,y+dy*.5-.21,0,.13,.23,Math.hypot(4,dy),oak,0,Math.atan2(dy,4));
+         box('timber',x-sign*.68,y+dy*.5+.931,0,.092,.102,Math.hypot(4,dy),trim,0,Math.atan2(dy,4));
+         localBlock(x-sign*.72,y+dy*.5,0,.095,dy+.32,3.97);
+       }
+       if(n){
+         const k=n===2?1:-1;
+         const bedX=k*(L-1.05),bedZ=n===1&&floors>2?D-1.08:-.25;
+         const turn=floors===3&&n===1;
+         const bx=turn?1.6:bedX,length=turn?2.2:1.48,breadth=turn?1.33:2.22;
+         solid(bx,y+.26,bedZ,length,.45,breadth,trim);
+         box('lime',bx,y+.55,bedZ,length-.1,.19,breadth-.06,0xffedcc);
+         box('lime',bx,y+.69,bedZ+.19,length-.09,.13,breadth-.43,v%2?0x486e62:0x833738);
+         box('lime',bx,y+.72,bedZ-breadth/2+.25,1,.19,.39,0xfff6de);
+         // A brass-bound coffer at the foot of each chamber.
+         const tz=-D+.47;
+         solid(0,y+.33,tz,1.42,.66,.67,0x684025);
+         for(const l of [-1,1])box('stone',l*.48,y+.35,tz,.09,.72,.69,0xc19a51);
+         flame(.1,y+.66,tz);
+         s.loot.push({x:X,z:Z+face*tz,y:Y+y,id:q+'/'+index+'/'+n,item:['Silver penny','Iron rivets','Linen','Barley'][v]});
+         if(!turn)table(-k*(L-.73),y,D-1.1,1.05,.72);
+       }
+     }
+     plank(0,top-.074,0,wide*2,.14,deep*2,0xa07850);
+     // A fitted stone fireplace with inset embers, lintel and iron fire bars.
+     const hearth=(x,z)=>{
+       box('stone',x,1.39,z,1.78,2.78,.48,0x797267);
+       box('stone',x,.83,z+.28,1.28,1.39,.12,0x201918);
+       for(const k of [-1,1])for(let j=0;j<5;j++)
+         box('stone',x+k*.76,.295+j*.31,z+.38,.27,.297,.64,0x958c7a);
+       plank(x,1.79,z+.38,2,.18,.78,trim);
+       for(let j=0;j<3;j++)box('timber',x,.27+j%2*.1,z+.42+j*.08,.95,.11,.12,0x2a1a12);
+       for(let j=0;j<11;j++){const h=.25+.6*rnd();box('fire',x-.46+j*.092,.3+h/2,z+.42+.1*rnd(),.2,h,.17,j%3?0xff7a22:0xffc04a,0,0,'flame')}
+       for(let j=0;j<6;j++)box('stone',x-.51+j*.2,.39,z+.62,.038,.55,.06,0x282626);
+       localBlock(x,1.16,z+.23,1.78,2.3,.91);
+     };
+     hearth(-.85,-d+.43);
+     // The trade determines the ground-floor furniture.
+     if(v===0){
+       table(-a+1.28,.12,.51,1.43,1.06);
+       for(const k of [-1,1])solid(-a+1.28,.37,.51+k*.94,1.65,.48,.4,oak);
+       table(-.31,.12,-1.04,1.56,.65);
+       for(let j=0;j<4;j++)barrel(-a+.6,.12,-2.08+j*.64,.31);
+     }else if(v===1){
+       solid(-a+1.19,.46,.25,1.18,.69,.95,0x433121);
+       box('stone',-a+1.19,.94,.25,1.54,.31,.56,0x383b41);
+       for(let i=0;i<6;i++){
+         plank(-a+.21,1.45,-1.4+i*.49,.09,1.03,.08);
+         box('stone',-a+.22,1.92,-1.4+i*.49,.26,.22,.35,0x444448);
+       }
+       table(-a+1,.12,2,1.46,.68);
+     }else if(v===2){
+       solid(-a+1.79,.62,.36,1.04,1,3.3);
+       flame(-a+1.79,1.12,1.33);
+       for(let j=0;j<4;j++){
+         plank(-a+.4,.56+j*.5,.03,.61,.09,4.72);
+         for(let l=0;l<11;l++)box('lime',-a+.45,.79+j*.5,-1.96+l*.4,.36,.31,.3,[0x8b4943,0xaf9158,0x577061][l%3]);
+       }
+     }else{
+       for(let i=0;i<4;i++){
+         barrel(-a+.79,.12,-1.83+i*1.23,.59);
+         if(i<3)barrel(-a+.79,1.3,-1.24+i*1.23,.52);
+       }
+       localBlock(-a+.79,.92,0,1.18,1.7,4.9);
+       table(-.54,.12,-.93,1.38,.71);
+     }
+     // Wall bracing, shelves and tableware at human scale.
+     function cup(x,y,z,tint=0x949286){
+       box('stone',x,y+.102,z,.158,.204,.158,tint,0,0,'cask');
+       box('stone',x,y+.207,z,.137,.012,.137,0x2b180c,0,0,'cask');
+       box('stone',x+.087,y+.11,z,.064,.104,.038,tint);
+     }
+     function flask(x,y,z,c){
+       box('stone',x,y+.144,z,.16,.288,.16,c,0,0,'cask');
+       box('stone',x,y+.337,z,.069,.13,.069,c,0,0,'cask');
+       box('timber',x,y+.412,z,.062,.05,.062,0xb68449,0,0,'cask');
+     }
+     for(const k of [-1,1]){
+       for(const j of [-1,0,1]){
+         const z=j*(d-.27);
+         plank(k*(a-.18),1.54,z,.19,3.04,.17,trim);
+         beam(k*(a-.17),k*(a-1.14),2.06,3.06,z,.17);
+       }
+       plank(k*(a-.125),2.72,0,.21,.17,d*2,oak);
+       for(let j=-2;j<=2;j++)plank(k*(a-.12),.62,j*d*.4,.09,1,.06,oak);
+       plank(k*(a-.13),1.11,0,.16,.12,d*2,oak);
+       plank(k*(a*.49),1.55,-d+.13,.17,3.06,.15,trim);
+       plank(k*(a*.75),.78,-d+.15,1.92,.1,.24,oak);
+     }
+     if(v===0){
+       // A bottle rack, trestle bracing, hanging wool banner and pewter cups.
+       for(const y of [1.34,1.99,2.64]){
+         plank(-a+.32,y,.15,.45,.108,2.98);
+         for(let j=0;j<9;j++)flask(-a+.38,y+.055,-1.02+j*.3,[0x465638,0x695030,0x354c41][j%3]);
+       }
+       for(const side of [-1,1]){
+         const z=.51+side*.33;
+         box('lime',-a+1.16,.996,z,.32,.021,.32,0xece0bc,0,0,'cask');
+         cup(-a+1.71,.981,z);
+         cup(-.31+side*.5,.981,-1.04);
+       }
+       flask(-a+1.67,.98,.45,0x2d523d);
+       const bx=.99,bz=-d+.23;
+       plank(bx,2.69,bz,1.54,.083,.082);
+       box('lime',bx,1.82,bz,1.12,1.65,.045,0x8a2930);
+       for(const k of [-1,1]){
+         box('lime',bx+k*.49,1.82,bz+.031,.048,1.62,.025,0xf6c965);
+         for(let n=0;n<3;n++)box('lime',bx+k*.144,1.54+.24*n,bz+.043,.37,.064,.025,0xf4cd65,k*.61);
+       }
+       box('lime',bx,1.83,bz+.05,.062,1.16,.024,0xf4cd65);
+       for(let j=0;j<7;j++)for(const k of [-1,1]){
+         const xx=k*.63,zz=-1.57+j*.5;
+         box('lime',xx,.147,zz,.15,.01,.15,0xebc689,0,0);
+       }
+     }
+     const pivot=new T.Group();pivot.position.set(X-face*.8,Y+.1,Z+face*(d+.13));
+     const door=new T.Mesh(s.meshes.wood,s.mats.door??=Object.assign(s.mats.timber.clone(),{color:new T.Color(0x8a6040)}));door.scale.set(1.6,2.44,.145);
+     door.position.set(.8,1.22,0);door.castShadow=true;pivot.add(door);
+     const knob=new T.Mesh(s.meshes.cask,s.mats.stone);knob.scale.set(.16,.14,.16);
+     knob.position.set(1.41,1.12,.126);pivot.add(knob);
+     home.door=pivot;pivot.rotation.y=face<0?Math.PI:0;group.add(pivot);
+
      for(let j=-1;j<3;j++)for(const sign of [-1,1]){
        for(let i=0;i<10;i++){
          const tint=rnd()<.5?0xa79e88:0x898b7a;
@@ -188,15 +372,15 @@ const w={T:THREE,kr:null,scene:null,getGroundHeight:groundAt,
      }
      for(let f=0;f<floors;f++){
        const y=f===0?0:3.3+(f-1)*3,L=f?wide:a,D=f?deep:d;
-       if(f)box('lime',0,y+1.49,0,2*L,2.98,2*D,plaster);
+       
        for(const sign of [-1,1]){
          const z=sign*(D+.065);
-         box('timber',0,y+.12,z,L*2+.3,.26,.24,trim);
+         if(f||sign<0)box('timber',0,y+.12,z,L*2+.3,.26,.24,trim);
          box('timber',0,y+2.95,z,L*2+.3,.23,.26,trim);
          box('timber',sign*L,y+.12,0,.23,.24,D*2,trim);
          box('timber',sign*L,y+2.96,0,.23,.27,D*2,trim);
          for(let i=-2;i<=2;i++){
-           box('timber',L*i/2,y+1.53,z,.195,3.06,.21,oak);
+           if(f||sign<0||i)box('timber',L*i/2,y+1.53,z,.195,3.06,.21,oak);
            box('timber',sign*(L+.045),y+1.53,D*i/2,.2,3.06,.19,oak);
          }
          for(const side of [-1,1]){
@@ -208,11 +392,6 @@ const w={T:THREE,kr:null,scene:null,getGroundHeight:groundAt,
          }
        }
      }
-     // Recessed boarded door with forged straps, knob and sandstone steps.
-     box('timber',0,1.36,d+.11,1.72,2.74,.24,0x35231c);
-     for(let i=-3;i<=3;i++)box('timber',i*.19,1.38,d+.27,.178,2.39,.12,0x896344);
-     for(const h of [.62,2.14])box('stone',-.12,h,d+.345,1.13,.093,.06,0x2e2b29);
-     box('stone',.46,1.4,d+.41,.1,.17,.13,0xb48b41);
      for(let i=0;i<3;i++)box('stone',0,.27-i*.105,d+.56+i*.39,2.1+i*.13,.19,.46,0xb3ab91);
      // Repeated triangular infill with diagonal timber framing.
      for(let i=0;i<30;i++){
@@ -253,7 +432,7 @@ const w={T:THREE,kr:null,scene:null,getGroundHeight:groundAt,
          box(roof,side*wide*.55,yy+1.28,k*.54,wide*.73,.19,1.51,0xffffff,0,k*.7);
        }
      }
-     for(let i=-2;i<Math.ceil((top+rise+.35)/.36);i++){
+     for(let i=Math.floor(top/.36);i<Math.ceil((top+rise+.35)/.36);i++){
        const x=-a+.5,z=-d*.6;
        box('stone',x,i*.36,z,1.11,.35,1.05,rnd()>.4?0x9e9684:0x827a6e);
        box('stone',x+(i%2)*.21,i*.36,z+.528,.53,.34,.09,0xac9f87);
@@ -304,11 +483,11 @@ const w={T:THREE,kr:null,scene:null,getGroundHeight:groundAt,
    for(const q of lanes){
      const group=new T.Group();group.name='Kungsvägen '+q;
      w.scene.add(group);s.objects.push(group);
-     village(w,s,q,group,block);
+     s.indoors=true;village(w,s,q,group,block);s.indoors=false;   // castle, bridge and croft walls live in shared.js
      const beams=[],stones=[],blocks=[],iron=[];
      const wood=(x,y,z,sx,sy,sz,color=0x775335,rx=0,ry=0,rz=0)=>
        beams.push({x,y,z,sx,sy,sz,color,rx,ry,rz});
-     function block(){}
+     function block(x,y,z,sx,sy,sz){if(s.indoors)s.boxes.push([x-sx/2,y-sy/2,z-sz/2,x+sx/2,y+sy/2,z+sz/2])}
      const {mid,span,y}=BRIDGE;
      const length=2*span+2,left=mid-span-1;
      const rand=k=>w.hash(q,k,10083);
@@ -366,6 +545,25 @@ const w={T:THREE,kr:null,scene:null,getGroundHeight:groundAt,
          wall(tx,tz+k*3,true,6,side===1?22:18,base,'tower');
        }
      }
+     // Surviving great hall, dais and open armour racks within the ruined keep.
+     const hall=cz-7.8;
+     for(const k of [-1,1]){
+       wall(cx+5*k,hall,false,7,10,base,'keep');
+       for(let i=0;i<3;i++)wood(cx+4.3*k,base+2.21,hall-3+i*3,.37,4.62,.37);
+       wood(cx+2.45*k,base+5.16,hall,5.36,.22,7.54,0x47382b,0,0,-k*.31);
+       for(let i=0;i<4;i++){
+         const x=cx+k*(2.1+i*.48);
+         wood(x,base+1.16,hall-1.77,.064,2.32,.067);
+         iron.push({x,y:base+2.34,z:hall-1.77,sx:.165,sy:.43,sz:.12,color:0x737879});
+       }
+       wood(cx+k*2.86,base+1.38,hall-1.81,2.35,.12,.24);
+       block(cx+k*2.86,base+1,hall-1.81,2.35,2,.24);
+       wood(cx+k*.72,base+1.4,hall-1.5,.21,2.8,.22);
+       wood(cx+k*.72,base+.95,hall-.96,.21,.21,1.28);
+     }
+     wood(cx,base+1.35,hall-1.51,1.35,2.69,.18,0x793930);
+     wood(cx,base+.54,hall-1.03,1.33,.19,1.23,0x893e31);
+     block(cx,base+1.26,hall-1.03,1.64,2.53,1.23);
      // A semicircular gateway open through the centre.
      for(let i=0;i<13;i++){
        const a=(i+.5)*Math.PI/13;
@@ -467,13 +665,13 @@ const w={T:THREE,kr:null,scene:null,getGroundHeight:groundAt,
  }
 
 // Whole trees as single geometries (the server owns every tree, so they stay choppable).
-export function treeSet(species){
-  const s=init(w),spruce=species==='spruce',birch=species==='birch',h=birch?11:15.5,width=birch?.5:.72;
-  const o=new THREE.Object3D(),pos=[],nor=[],uv=[],n=spruce?33:birch?24:20,base=spruce?.2:birch?.36:.55;
+export function treeSet(species,tall=0){
+  const s=init(w),spruce=species==='spruce',birch=species==='birch',h=tall||(birch?11:15.5),width=tall?4.8:birch?.5:.72;
+  const o=new THREE.Object3D(),pos=[],nor=[],uv=[],n=tall?230:spruce?33:birch?24:20,base=tall?.084:spruce?.2:birch?.36:.55;
   const src=s.meshes[species].toNonIndexed(),sp=src.attributes.position,su=src.attributes.uv,v=new THREE.Vector3();
   const r=k=>w.hash(k,species.length,770);
   for(let i=0;i<n;i++){
-    const t=i/n,len=h*.19*(.76+r(i)*.37)*(spruce?1-.84*t:.42+.58*sin(Math.PI*t));
+    const t=i/n,len=(tall?21:h*.19)*(.76+r(i)*.37)*(spruce?1-.84*t:.42+.58*sin(Math.PI*t));
     o.position.set(0,h*(base+t*(1-base)),0);o.rotation.set((r(i+80)-.5)*.72,i*2.39996,(r(i+160)-.5)*.2);
     o.scale.set(len,len,len*(spruce?1.32:1.86));o.updateMatrix();
     for(let k=0;k<sp.count;k++){
@@ -492,7 +690,7 @@ export function buildKingsRoad(scene){ w.scene=scene;createRoads(w,init(w)); }
 export function updateKingsRoad(dt,night){
   const s=w.kr;if(!s)return;
   s.clock.value+=Math.min(dt,.1);
-  if(s.mats.lit)s.mats.lit.emissiveIntensity=.12+night*1.3;   // windows glow after dark
+  if(s.mats.lit)s.mats.lit.emissiveIntensity=.4+night*1.0;   // windows glow after dark
   for(const c of s.carts){
     // position comes from the clock, so everyone sees the cart in the same place
     const A=-130,B=118,L=B-A,d=(Date.now()/1000*1.55)%(2*L);
@@ -502,5 +700,59 @@ export function updateKingsRoad(dt,night){
     c.cart.position.set(c.x,(a+b)*.5+.025,z);
     c.cart.rotation.set(0,-Math.atan2(dz,1.64),Math.atan2(b-a,Math.hypot(1.64,dz)),'YXZ');
     for(const wheel of c.wheels)wheel.rotation.z=-c.x/.54;
+  }
+}
+
+// ---------- walking about indoors (storeys, stairs and doors) ----------
+export const roomAt=(x,z)=>w.kr?.homes.find(b=>abs(x-b.X)<b.wide+.22&&abs(z-b.Z)<b.deep+.22);
+// floor under you, given how high your feet are now
+export function walkHeight(x,z,y){
+  const b=roomAt(x,z);if(!b)return groundAt(x,z);
+  const u=(x-b.X)*b.face,t=(z-b.Z)*b.face,dy=y-b.Y;
+  if(abs(u)>b.a+.1&&dy<3||t<-b.d-.1&&dy<3)return groundAt(x,z);      // under the overhang, still outside
+  if(!Number.isFinite(dy))return b.Y+.12;
+  for(const a of b.steps)if(abs(u-a.x)<.72&&abs(t)<=2.01&&dy>=a.y-.28&&dy<a.y+a.dy+.62){
+    const target=a.y+a.dy*sat((2-t)/4);if(target<=dy+.29)return b.Y+target;
+  }
+  if(dy<1&&t>b.d+1.6)return groundAt(x,z);
+  if(dy<1&&abs(u)<1.1&&t>b.d-.1)return b.Y+.12+.2*sat(1-abs(t-b.d-.52)/.99);
+  if(dy<1&&t>b.d+.1)return groundAt(x,z);
+  return b.Y+(b.floors===3&&dy>=6.09?6.3:dy>=3.09?3.3:.12);
+}
+export function roomBlocked(x,y,z,r=.35,h=1.8){
+  const s=w.kr,b=roomAt(x,z);if(!s)return false;
+  if(b){
+    const u=(x-b.X)*b.face,t=(z-b.Z)*b.face,dy=y-b.Y;
+    if(b.open<.76&&abs(u)<.87+r&&abs(t-b.d-.13)<r+.09&&dy<2.59)return true;
+    if(abs(u)<b.a&&abs(t)<b.d)for(const a of b.steps){
+      const hole=abs(u-a.x)<.73&&abs(t)<2.05;
+      if(!hole&&dy<a.y+a.dy-.18&&dy+h>a.y+a.dy-.16&&dy>a.y+.6)return true;     // head against the ceiling beside the stairs
+    }
+  }
+  return s.boxes.some(b=>x+r>b[0]&&x-r<b[3]&&z+r>b[2]&&z-r<b[5]&&y+h>b[1]&&y+.3<b[4]);
+}
+export const nearChest=(x,y,z)=>CHESTS.find(c=>Math.hypot(x-c.x,y-c.y,z-c.z)<1.9);
+const lamp=new THREE.PointLight(0xffac5c,0,9,1.5);
+export function updateRooms(dt,px,py,pz,people){
+  const s=w.kr;if(!s)return;
+  if(!lamp.parent)w.scene.add(lamp);
+  for(const b of s.homes){
+    const near=people.some(p=>abs(p.x-b.X)<2.25&&abs(p.z-b.Z-b.face*b.d)<2.9&&abs(p.y-b.Y)<2.55);
+    b.open=blend(b.open,near?1:0,1-Math.exp(-12*dt));
+    b.door.rotation.y=(b.face<0?Math.PI:0)-b.open*1.54;
+  }
+  const b=roomAt(px,pz),dy=b?py-b.Y:0;
+  lamp.intensity=b?11:0;
+  if(b)lamp.position.set(b.X,b.Y+(dy>6?8.4:dy>3?5.5:2.4),b.Z-.6*b.face);
+}
+// ---------- the giant spruces ----------
+export function buildGiants(scene,shadows){
+  const set=treeSet('spruce',304.8),bark=set.bark.clone();bark.map=set.bark.map.clone();bark.map.wrapS=bark.map.wrapT=THREE.RepeatWrapping;bark.map.repeat.set(4,26);
+  const leaf=set.mat.clone();leaf.color.set(0x59685a);leaf.envMapIntensity=.35;
+  leaf.onBeforeCompile=sh=>{sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\n normal = normalize(vNormal);')};
+  for(const [geo,mat,cast] of [[set.trunk,bark,shadows],[set.leaf,leaf,false]]){
+    const m=new THREE.InstancedMesh(geo,mat,GIANTS.length),o=new THREE.Object3D();
+    GIANTS.forEach((g,i)=>{o.position.set(g.x,g.y-1,g.z);o.rotation.y=i*2.4;o.updateMatrix();m.setMatrixAt(i,o.matrix)});
+    m.castShadow=cast;m.receiveShadow=true;m.frustumCulled=false;scene.add(m);
   }
 }

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { HALF, MONSTERS, RECIPES, YIELD, DAY_LENGTH, WEATHERS, WATER, height, waterAt, biome, BIOME_TREES, reserved, solidAt, groundAt } from './public/shared.js';
+import { HALF, MONSTERS, RECIPES, YIELD, DAY_LENGTH, WEATHERS, WATER, height, waterAt, biome, BIOME_TREES, reserved, solidAt, groundAt, indoors, CHESTS, CHEST_LOOT } from './public/shared.js';
 
 const PORT = process.env.PORT || 3000;
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
@@ -27,6 +27,7 @@ const wss = new WebSocketServer({ server });
 let nextId = 1;
 const players = new Map();   // id -> player
 const monsters = new Map();
+const chestAt = new Map();   // chest id -> time it refills
 const bolts = new Map();
 const resources = new Map(); // trees / rocks
 const builds = new Map();    // campfires / walls
@@ -55,7 +56,7 @@ const isNight = () => { const t = (clock % DAY_LENGTH) / DAY_LENGTH; return t > 
 function spawnResources() {
   for (let i = 0; i < 2600 && resources.size < 1100; i++) {
     const x = rand(-HALF + 30, HALF - 30), z = rand(-HALF + 30, HALF - 30);
-    if (Math.hypot(x, z) < 14 || reserved(x, z, 1.5)) continue;
+    if (Math.hypot(x, z) < 14 || reserved(x, z, 1.5) || solidAt(x, z, 3)) continue;
     const h = height(x, z);
     if (h < waterAt(x, z) + 0.6) continue;
     const slope = Math.abs(height(x + 1, z) - h) + Math.abs(height(x, z + 1) - h);
@@ -98,6 +99,16 @@ wss.on('connection', ws => {
       const nx = clampW(+m.x || 0), nz = clampW(+m.z || 0);
       if (Math.hypot(nx - me.x, nz - me.z) < 6) { me.x = nx; me.z = nz; }
       me.ry = +m.ry || 0; me.anim = m.moving ? 1 : 0;
+      me.y = Number.isFinite(+m.y) ? Math.max(-60, Math.min(120, +m.y)) : 0;   // feet height, so others see you upstairs
+    } else if (m.t === 'loot' && !me.dead) {
+      const c = CHESTS.find(c => c.id === m.id);
+      if (!c || Math.hypot(c.x - me.x, c.z - me.z) > 2.6 || Math.abs((me.y || 0) - c.y) > 2) return;
+      if ((chestAt.get(c.id) || 0) > Date.now()) return send(ws, { t: 'msg', text: 'The chest is empty. Come back later.' });
+      chestAt.set(c.id, Date.now() + 300000);   // refills after five minutes
+      const l = CHEST_LOOT[c.v];
+      for (const k of ['wood', 'stone', 'fibre']) me[k] += l[k] || 0;
+      me.hp = Math.min(me.maxHp, me.hp + (l.hp || 0)); me.warmth = Math.min(100, me.warmth + (l.warmth || 0));
+      send(ws, { t: 'msg', text: `${l.item}: ${l.text}` });
     } else if (m.t === 'selfhurt' && !me.dead && (m.cause === 'fall' || m.cause === 'drowning')) {
       // fall and drowning damage worked out by the client's movement; capped so it can't be abused
       const now = Date.now(); if (now - (me.lastSelfHurt || 0) < 400) return; me.lastSelfHurt = now;
@@ -142,7 +153,7 @@ function playerAttack(p) {
   };
   // hit monsters first
   let hitSomething = false;
-  for (const m of monsters.values()) {
+  if (!indoors(p.x, p.z)) for (const m of monsters.values()) {
     if (inFront(m, 2.8 + MONSTERS[m.type].size * 0.6)) {
       m.hp -= p.sick > 50 ? p.dmg * 0.7 : p.dmg; hitSomething = true;
       m.target = p.id;
@@ -391,7 +402,7 @@ function tick(dt) {
   for (const b of bolts.values()) {
     b.x += b.vx * dt; b.z += b.vz * dt; b.life -= dt;
     for (const p of alive) if (Math.hypot(p.x - b.x, p.z - b.z) < 1.2) { hurtPlayer(p, b.dmg); b.life = 0; break; }
-    if (b.life <= 0) bolts.delete(b.id);
+    if (b.life <= 0 || solidAt(b.x, b.z, 0)) bolts.delete(b.id);
   }
 
   // players: cooldowns, campfire healing, respawn
@@ -403,7 +414,7 @@ function tick(dt) {
       continue;
     }
     const nearFire = fires.some(f => Math.hypot(f.x - p.x, f.z - p.z) < 7);
-    const underRoof = shelters.some(s => Math.hypot(s.x - p.x, s.z - p.z) < 2.6);
+    const underRoof = !!indoors(p.x, p.z) || shelters.some(s => Math.hypot(s.x - p.x, s.z - p.z) < 2.6);
     const sheltered = underRoof || walls.some(w => Math.hypot(w.x - p.x, w.z - p.z) < 4);
     const inWater = groundAt(p.x, p.z) < waterAt(p.x, p.z);
     // wetness
@@ -439,6 +450,7 @@ function tick(dt) {
 
 function hurtPlayer(p, dmg, from) {
   if (p.dead) return;
+  if (from && MONSTERS[from.type] && !MONSTERS[from.type].boss && indoors(p.x, p.z)) return;   // walls keep out everything but the Ogre King
   p.hp -= p.armor ? dmg * 0.7 : dmg;
   send(p.ws, { t: 'ouch' });
   if (p.hp <= 0) {
@@ -459,7 +471,7 @@ setInterval(() => {
   const r1 = v => Math.round(v * 100) / 100;
   broadcast({
     t: 'state', clock: r1(clock), day, weather: { type: weather.type, prev: weather.prev, blend: r1(weather.blend), wind: r1(weather.wind) },
-    players: [...players.values()].map(p => ({ id: p.id, name: p.name, color: p.color, x: r1(p.x), z: r1(p.z), ry: r1(p.ry),
+    players: [...players.values()].map(p => ({ id: p.id, name: p.name, color: p.color, x: r1(p.x), z: r1(p.z), y: r1(p.y || 0), ry: r1(p.ry),
       hp: Math.round(p.hp), maxHp: p.maxHp, wood: p.wood, stone: p.stone, fibre: p.fibre, axe: p.axe, camp: p.camp, warmth: Math.round(p.warmth), wet: Math.round(p.wet), sick: Math.round(p.sick), sword: p.sword, armor: p.armor, dead: p.dead > 0, kills: p.kills, anim: p.anim })),
     monsters: [...monsters.values()].map(m => ({ id: m.id, type: m.type, x: r1(m.x), z: r1(m.z), ry: r1(m.ry), hp: Math.round(m.hp), maxHp: m.maxHp, anim: m.anim })),
     bolts: [...bolts.values()].map(b => ({ id: b.id, x: r1(b.x), z: r1(b.z) })),

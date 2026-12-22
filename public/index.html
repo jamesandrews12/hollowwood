@@ -28,7 +28,10 @@
   .craft button { display: block; width: 100%; text-align: left; margin: 4px 0; padding: 7px 9px; background: #231d2e; color: #f3e9d2; border: 1px solid #3c3350; border-radius: 6px; font-size: 13px; }
   .craft button:hover { background: #33294a; }
   .craft button.off { opacity: 0.45; }
-  #log { position: absolute; left: 16px; top: 16px; width: min(380px, 60vw); font-size: 14px; line-height: 1.45; text-shadow: 0 1px 3px #000; }
+  #mapbox { position: absolute; left: 16px; top: 16px; width: clamp(110px, 15vw, 190px); border: 2px solid #6b5a3c; border-radius: 6px; overflow: hidden; background: #14100c; color: #e6d3a5; font: 600 12px Georgia, serif; text-align: center; box-shadow: 0 4px 22px #000a; }
+  #mapbox canvas { display: block; width: 100%; aspect-ratio: 1; } #maplabel { padding: 5px; }
+  #mapbox.full { width: min(76vw, 76vh); left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 20; }
+  #log { position: absolute; left: 16px; top: calc(16px + clamp(110px, 15vw, 190px) + 36px); width: min(380px, 60vw); font-size: 14px; line-height: 1.45; text-shadow: 0 1px 3px #000; }
   #log div { animation: fade 9s forwards; }
   @keyframes fade { 0%,75% { opacity: 1 } 100% { opacity: 0 } }
   #banner { position: absolute; top: 22%; width: 100%; text-align: center; font-size: 34px; color: #e9c46a; text-shadow: 0 0 20px #000, 0 2px 4px #000; opacity: 0; transition: opacity 0.6s; }
@@ -96,7 +99,7 @@
   <button id="play">Enter the forest</button>
   <div class="keys">
     <b>WASD</b> move · <b>Shift</b> sprint · <b>Mouse</b> look (click to lock)<br>
-    <b>Left click</b> attack or chop · <b>Space</b> jump / swim up · <b>C / Ctrl</b> crouch, slide (while sprinting), roll (just before landing), dive · <b>E</b> climb · <b>Alt</b> dodge · <b>Q / R</b> lean · <b>Tab / I</b> backpack<br>
+    <b>Left click</b> attack or chop · <b>Space</b> jump / swim up · <b>C / Ctrl</b> crouch, slide (while sprinting), roll (just before landing), dive · <b>E</b> climb · <b>Alt</b> dodge · <b>Q / R</b> lean · <b>M</b> map · <b>F</b> open chest · <b>Tab / I</b> backpack<br>
     <b>1</b> axe · <b>2</b> sword · <b>3</b> armour · <b>4</b> campfire · <b>5</b> wall · <b>6</b> shelter · <b>Enter</b> chat<br>Rain soaks you, cold makes you ill. Chop ferns for fibre. Make camp: build a campfire and a shelter together. Campfires warm and dry you; a shelter keeps the weather off.
   </div>
   <div class="keys" style="font-size:11px;opacity:.55;margin-top:10px">Monster models by Quaternius (quaternius.com). "Animated Wizard" by Quaternius, licensed CC-BY 3.0. Textures from Poly Haven (CC0).</div>
@@ -105,6 +108,7 @@
 <div id="hud">
   <div id="underwater" style="position:absolute;inset:0;opacity:0;transition:opacity .3s;background:radial-gradient(ellipse at center,rgba(20,70,90,.35),rgba(5,25,40,.85))"></div><div id="sandtint"></div><div id="frost"></div><div id="hurt"></div>
   <div id="cross"></div>
+  <div id="mapbox"><canvas id="map" width="480" height="480"></canvas><div id="maplabel"></div></div>
   <div id="log"></div>
   <div id="banner"></div>
   <div id="clock" class="panel">Day 1</div>

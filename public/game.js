@@ -8,9 +8,9 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
-import { HALF, WORLD, WATER, height, fbm, MONSTERS, RECIPES, DAY_LENGTH, WEATHERS, waterAt, biome, riverX, riverWidth, riverLevel, riverDist, reserved, roadDist, onBridge, groundAt, solidAt } from './shared.js';
+import { HALF, WORLD, WATER, height, fbm, MONSTERS, RECIPES, DAY_LENGTH, WEATHERS, waterAt, biome, riverX, riverWidth, riverLevel, riverDist, reserved, roadDist, onBridge, groundAt, solidAt, LOTS, roadZ, BRIDGE, CASTLE_X, CROFT_X, GIANTS, indoors } from './shared.js';
 import { atmos } from './atmosphere.js';
-import { buildKingsRoad, updateKingsRoad, treeSet } from './kingsroad.js';
+import { buildKingsRoad, updateKingsRoad, treeSet, buildGiants, roomAt, walkHeight, roomBlocked, nearChest, updateRooms } from './kingsroad.js';
 
 const $ = id => document.getElementById(id);
 const HIGH = (() => { try { return localStorage.getItem('hw-quality') !== 'low'; } catch { return true; } })();
@@ -248,7 +248,7 @@ const BIOME_TINT = {
   ground.receiveShadow = true;
   scene.add(ground);
 }
-buildKingsRoad(scene);
+buildKingsRoad(scene); buildGiants(scene, HIGH);
 // lakes
 const tmpMat4 = new THREE.Matrix4();
 const waterMat = new THREE.MeshStandardMaterial({ color: 0x1a3540, roughness: 0.08, metalness: 0.55, normalMap: waterNormal, normalScale: new THREE.Vector2(0.6, 0.6), transparent: true, opacity: 0.88 });
@@ -930,7 +930,7 @@ function handle(m) {
       burst(m.x, height(m.x, m.z) + 1, m.z, 0x5a0a0a, 22, 7); break;
     }
     case 'ouch': $('hurt').style.boxShadow = 'inset 0 0 160px rgba(200,0,0,0.7)'; setTimeout(() => $('hurt').style.boxShadow = 'inset 0 0 160px rgba(200,0,0,0)', 180); break;
-    case 'respawn': myState.x = m.x; myState.z = m.z; break;
+    case 'respawn': myState.x = m.x; myState.z = m.z; mv.feet = undefined; mv.yOff = 0; mv.vy = 0; mv.climb = null; break;
     case 'lightning': lightningStrike(m.x, m.z); break;
   }
 }
@@ -950,7 +950,7 @@ function applyState(s) {
     }
     let o = others.get(p.id);
     if (!o) { o = { mesh: makePlayer(p.color, p.name, false), x: p.x, z: p.z, ry: p.ry }; others.set(p.id, o); }
-    Object.assign(o, { tx: p.x, tz: p.z, tr: p.ry, anim: p.anim });
+    Object.assign(o, { tx: p.x, tz: p.z, ty: p.y, tr: p.ry, anim: p.anim });
     o.mesh.visible = !p.dead;
     o.mesh.userData.sword.visible = p.sword; o.mesh.userData.axe.visible = !p.sword; o.mesh.userData.armor.visible = p.armor;
   }
@@ -1056,6 +1056,8 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'Space') { mv.jumpBuf = 0.15; e.preventDefault(); }
   if (e.code === 'KeyE') tryClimb();
+  if (e.code === 'KeyM' && !e.repeat) toggleMap();
+  if (e.code === 'KeyF' && !e.repeat && me && !myState.dead) { const c = nearChest(myState.x, mv.feet, myState.z); if (c) send({ t: 'loot', id: c.id }); }
   if (e.code === 'ControlLeft') e.preventDefault();
   const items = Object.keys(RECIPES); const n = parseInt(e.key);
   if (n >= 1 && n <= items.length) send({ t: 'craft', item: items[n - 1] });
@@ -1088,7 +1090,9 @@ function blocked(x, z) {
   }
   for (const b of buildData.values()) if (b.type === 'wall' && Math.hypot(b.x - x, b.z - z) < 1.6) return true;
   // houses, castle walls and bridge rails (if you are somehow inside one, let you walk out)
-  if (solidAt(x, z) && !solidAt(myState.x, myState.z)) return true;
+  if (solidAt(x, z, 0.35, true) && !solidAt(myState.x, myState.z, 0.35, true)) return true;
+  const fy = mv.feet ?? groundAt(myState.x, myState.z);
+  if (roomBlocked(x, fy, z) && !roomBlocked(myState.x, fy, myState.z)) return true;
   return false;
 }
 
@@ -1160,7 +1164,8 @@ function weatherParticles(dt) {
   const cx = camera.position.x, cy = camera.position.y - 10, cz = camera.position.z;
   const wa = weather.wind, wind = W('wind'), wxv = Math.cos(wa) * wind, wzv = Math.sin(wa) * wind;
   const rAmt = W('rain'), sAmt = W('snow'), dAmt = W('sand');
-  rain.visible = rAmt > 0.02; snow.visible = sAmt > 0.02; sand.visible = dAmt > 0.02;
+  const roofed = !!indoors(myState.x, myState.z);   // no weather under a roof
+  rain.visible = rAmt > 0.02 && !roofed; snow.visible = sAmt > 0.02 && !roofed; sand.visible = dAmt > 0.02 && !roofed;
   const wrap = (v, c, r) => { while (v < c - r) v += r * 2; while (v > c + r) v -= r * 2; return v; };
   if (rain.visible) {
     rainGeo.setDrawRange(0, Math.floor(RAIN_N * rAmt) * 2);
@@ -1214,12 +1219,14 @@ addEventListener('keydown', e => { if (!e.repeat) pressed[e.code] = true; if (e.
 function useStamina(n) { if (mv.exhausted || mv.stamina < n) return false; mv.stamina -= n; mv.regenDelay = 1; if (mv.stamina <= 0.2) mv.exhausted = true; return true; }
 function selfHurt(amount, cause) { if (amount > 0) send({ t: 'selfhurt', amount, cause }); }
 // find a ledge ahead: rise between minRise and maxRise with a fairly flat top
+// the floor under the player: knows about storeys and stairs
+const standAt = (x, z) => walkHeight(x, z, mv.feet ?? groundAt(x, z));
 function findLedge(minRise, maxRise, dists) {
-  const fxd = Math.sin(myState.ry), fzd = Math.cos(myState.ry), h0 = groundAt(myState.x, myState.z) + mv.yOff;
+  const fxd = Math.sin(myState.ry), fzd = Math.cos(myState.ry), h0 = standAt(myState.x, myState.z) + mv.yOff;
   for (const d of dists) {
-    const nx = myState.x + fxd * d, nz = myState.z + fzd * d, lh = groundAt(nx, nz), rise = lh - h0;
+    const nx = myState.x + fxd * d, nz = myState.z + fzd * d, lh = standAt(nx, nz), rise = lh - h0;
     if (rise < minRise || rise > maxRise || blocked(nx, nz)) continue;
-    if (Math.abs(groundAt(nx + 0.5, nz) - lh) + Math.abs(groundAt(nx, nz + 0.5) - lh) > 0.6) continue;
+    if (Math.abs(standAt(nx + 0.5, nz) - lh) + Math.abs(standAt(nx, nz + 0.5) - lh) > 0.6) continue;
     return { sx: myState.x, sz: myState.z, sy: h0, tx: nx, tz: nz, ty: lh + 0.02 };
   }
   return null;
@@ -1232,7 +1239,7 @@ function updateMovement(dt, now) {
   let fx = 0, fz = 0;
   const free = !chatting && !$('pack').classList.contains('open');
   if (free) { if (keys.KeyW) fz += 1; if (keys.KeyS) fz -= 1; if (keys.KeyA) fx += 1; if (keys.KeyD) fx -= 1; }
-  const ground = groundAt(myState.x, myState.z);
+  const ground = standAt(myState.x, myState.z);
   const WL = waterAt(myState.x, myState.z), depth = WL - ground;
   const lim = HALF - 30;
   for (const t of ['slideT', 'slideCd', 'dodgeT', 'dodgeCd', 'rollT', 'rollWindow', 'jumpBuf', 'regenDelay']) mv[t] = Math.max(0, mv[t] - dt);
@@ -1247,7 +1254,7 @@ function updateMovement(dt, now) {
     const sm = v => v * v * (3 - 2 * v);
     const up = sm(Math.min(1, c.t / 0.6)), over = sm(Math.max(0, Math.min(1, (c.t - 0.45) / 0.5)));
     myState.x = c.sx + (c.tx - c.sx) * over; myState.z = c.sz + (c.tz - c.sz) * over;
-    mv.yOff = (c.sy + (c.ty - c.sy) * up) - groundAt(myState.x, myState.z);
+    mv.yOff = (c.sy + (c.ty - c.sy) * up) - standAt(myState.x, myState.z);
     if (c.t >= 1) { mv.climb = null; mv.yOff = 0; mv.vy = 0; mv.grounded = true; }
     return true;
   }
@@ -1304,14 +1311,14 @@ function updateMovement(dt, now) {
   const dx = mv.vx * dt, dz = mv.vz * dt;
   moving = Math.hypot(mv.vx, mv.vz) > 0.2;
   const prevFeet = ground + mv.yOff;
-  const climbable = (nx, nz) => !mv.grounded || mv.swimming || groundAt(nx, nz) - ground < 0.9 * Math.max(Math.hypot(dx, dz), 0.12) * 4 || groundAt(nx, nz) < ground;
+  const climbable = (nx, nz) => !mv.grounded || mv.swimming || standAt(nx, nz) - ground < 0.9 * Math.max(Math.hypot(dx, dz), 0.12) * 4 || standAt(nx, nz) < ground;
   if (!blocked(myState.x + dx, myState.z) && climbable(myState.x + dx, myState.z)) myState.x = Math.max(-lim, Math.min(lim, myState.x + dx)); else mv.vx = 0;
   if (!blocked(myState.x, myState.z + dz) && climbable(myState.x, myState.z + dz)) myState.z = Math.max(-lim, Math.min(lim, myState.z + dz)); else mv.vz = 0;
   if (mv.slideT <= 0 && mv.dodgeT <= 0) {
     if (fx || fz) myState.ry = lerpAngle(myState.ry, Math.atan2(mv.vx, mv.vz), Math.min(1, dt * 12));
     else if (document.pointerLockElement) myState.ry = lerpAngle(myState.ry, yaw, Math.min(1, dt * 8));
   }
-  const g2 = groundAt(myState.x, myState.z);
+  const g2 = standAt(myState.x, myState.z);
 
   if (mv.swimming) {
     // float near the surface; Space up, C down
@@ -1344,7 +1351,7 @@ function updateMovement(dt, now) {
   }
 
   // oxygen: head under water drains it, then you drown
-  const feet = g2 + mv.yOff, underwater = feet + 1.65 * mv.h < waterAt(myState.x, myState.z);
+  const feet = g2 + mv.yOff; mv.feet = feet; const underwater = feet + 1.65 * mv.h < waterAt(myState.x, myState.z);
   if (underwater) {
     mv.oxygen = Math.max(0, mv.oxygen - 5 * dt);
     if (mv.oxygen <= 0 && (mv.drownT += dt) >= 1) { mv.drownT -= 1; selfHurt(8, 'drowning'); }
@@ -1357,6 +1364,42 @@ function updateMovement(dt, now) {
   mv.impact += (0 - mv.impact) * (1 - Math.exp(-10 * dt));
   return moving;
 }
+// ---------- map (from James's village interiors script) ----------
+const mapCv = $('map'), mapG = mapCv.getContext('2d'); let mapFull = false, mapNext = 0;
+function toggleMap() { mapFull = !mapFull; $('mapbox').classList.toggle('full', mapFull); mapNext = 0; }
+function drawMap(now) {
+  if (!me || now < mapNext) return; mapNext = now + 120;
+  const g = mapG, N = mapCv.width, range = mapFull ? WORLD : 130, k = N / range;
+  const x0 = (mapFull ? 0 : myState.x) - range / 2, z0 = (mapFull ? 0 : myState.z) - range / 2, X = x => (x - x0) * k, Z = z => (z - z0) * k;
+  g.fillStyle = '#1c2b24'; g.fillRect(0, 0, N, N);
+  for (const r of resData.values()) {
+    if (r.gone || r.type === 'fern') continue;
+    const x = X(r.x), z = Z(r.z); if (x < -9 || z < -9 || x > N + 9 || z > N + 9) continue;
+    g.fillStyle = r.type === 'tree' ? '#365942' : '#5d6058'; g.beginPath(); g.arc(x, z, Math.max(1.5, (r.type === 'tree' ? 1.7 : 0.8) * k), 0, 7); g.fill();
+  }
+  g.fillStyle = '#6d8f60'; for (const t of GIANTS) { g.beginPath(); g.arc(X(t.x), Z(t.z), 6 * k, 0, 7); g.fill(); }
+  g.fillStyle = '#44747c'; g.beginPath();
+  for (const s of [-1, 1]) for (let j = 0; j <= 120; j++) { const z = z0 + range * (s < 0 ? j : 120 - j) / 120; g.lineTo(X(riverX(z) + s * riverWidth(z)), Z(z)); }
+  g.closePath(); g.fill();
+  g.strokeStyle = '#b99d6a'; g.lineWidth = Math.max(3, k * 3.8);
+  g.beginPath(); g.moveTo(X(-20), Z(-160)); g.lineTo(X(-20), Z(0)); g.stroke();
+  g.beginPath(); for (let j = 0; j <= 120; j++) { const x = x0 + range * j / 120; g.lineTo(X(x), Z(roadZ(x))); } g.stroke();
+  g.fillStyle = '#795139'; g.fillRect(X(BRIDGE.mid - BRIDGE.span), Z(-2.3), 2 * BRIDGE.span * k, 4.6 * k);
+  g.fillStyle = '#a5a796'; g.fillRect(X(CASTLE_X - 12), Z(roadZ(CASTLE_X) - 33), 24 * k, 24 * k);
+  g.fillStyle = '#a5835f'; g.fillRect(X(CROFT_X - 5), Z(roadZ(CROFT_X) + 8), 10 * k, 6 * k);
+  g.textAlign = 'center'; g.font = `bold ${Math.round(N * 0.045)}px Georgia`;
+  for (const [x, f, v] of LOTS) {
+    const cx = X(x), cz = Z(roadZ(x) - f * 12);
+    g.fillStyle = '#e2bc82'; g.fillRect(cx - 4 * k, cz - 4 * k, 8 * k, 8 * k); g.fillStyle = '#874d38'; g.fillRect(cx - 3 * k, cz - 3 * k, 6 * k, 6 * k);
+    if (!mapFull) { g.fillStyle = '#fff1cf'; g.fillText('ISMB'[v], cx, cz + N * 0.016); }
+  }
+  g.fillStyle = '#ff9a3c'; for (const b of buildData.values()) if (b.type === 'campfire') { g.beginPath(); g.arc(X(b.x), Z(b.z), 6, 0, 7); g.fill(); }
+  g.fillStyle = '#7fd0ff'; for (const o of others.values()) { g.beginPath(); g.arc(X(o.x), Z(o.z), 8, 0, 7); g.fill(); }
+  g.save(); g.translate(X(myState.x), Z(myState.z)); g.rotate(Math.PI - yaw);
+  g.fillStyle = '#fffce6'; g.strokeStyle = '#12241b'; g.lineWidth = 4; g.beginPath(); g.moveTo(0, -18); g.lineTo(12, 14); g.lineTo(0, 8); g.lineTo(-12, 14); g.closePath(); g.stroke(); g.fill(); g.restore();
+  const b = roomAt(myState.x, myState.z), dy = b ? (mv.feet || 0) - b.Y : 0;
+  $('maplabel').textContent = nearChest(myState.x, mv.feet, myState.z) ? 'F · Open chest' : b && indoors(myState.x, myState.z) ? `${['Inn', 'Smithy', 'Merchant', 'Brewery'][b.v]} · Floor ${dy > 6 ? 3 : dy > 3 ? 2 : 1}` : mapFull ? 'M · Close map' : "King's Road · M";
+}
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
@@ -1366,7 +1409,7 @@ function frame(now) {
     // sandstorms shove you around
     const push = W('sand') * 1.6 * dt;
     if (push > 0 && !blocked(myState.x + Math.cos(weather.wind) * push, myState.z + Math.sin(weather.wind) * push)) { myState.x += Math.cos(weather.wind) * push; myState.z += Math.sin(weather.wind) * push; }
-    const py = groundAt(myState.x, myState.z) + mv.yOff;
+    const py = standAt(myState.x, myState.z) + mv.yOff;
     me.position.set(myState.x, py, myState.z);
     me.rotation.y = myState.ry;
     me.scale.set(1, mv.h, 1);
@@ -1386,21 +1429,32 @@ function frame(now) {
     animateBody(me, moving, dt);
     sendT -= dt;
     for (const k in pressed) delete pressed[k];
-    if (sendT <= 0) { sendT = 1 / 15; send({ t: 'move', x: myState.x, z: myState.z, ry: myState.ry, moving: !!moving }); }
+    if (sendT <= 0) { sendT = 1 / 15; send({ t: 'move', x: myState.x, z: myState.z, y: +(mv.feet || 0).toFixed(2), ry: myState.ry, moving: !!moving }); }
     if (!grassCenter || Math.hypot(myState.x - grassCenter.x, myState.z - grassCenter.z) > GRASS_R * 0.4) placeGrass(myState.x, myState.z);
   }
 
   // camera follows behind, never below ground
   const cx = myState.x, cz = myState.z, cy = me ? me.position.y : groundAt(cx, cz);
   let camD = 9 - (1 - mv.h) * 3;
-  // pull the camera in when a house or castle wall is behind you
-  if (!solidAt(cx, cz)) for (let d = 1; d < camD; d += 0.5) {
+  const room = roomAt(cx, cz), inside = room && indoors(cx, cz);
+  let roof = Infinity;
+  if (inside) {
+    // indoors the camera stays within the walls and under the ceiling
+    const dy = cy - room.Y, up = dy > 2.9; roof = room.Y + (dy > 6 ? 9.1 : up ? 6.1 : 3.05);
+    const lx = (up ? room.wide : room.a) - 0.4, lz = (up ? room.deep : room.d) - 0.4;
+    for (let d = 0.25; d < camD; d += 0.25) {
+      const h = d * Math.cos(pitch);
+      if (Math.abs(cx - Math.sin(yaw) * h - room.X) > lx || Math.abs(cz - Math.cos(yaw) * h - room.Z) > lz) { camD = Math.max(0.05, d - 0.25); break; }
+    }
+  } else for (let d = 1; d < camD; d += 0.5) { // pull the camera in when a house or castle wall is behind you
     const h = d * Math.cos(pitch), x = cx - Math.sin(yaw) * h, z = cz - Math.cos(yaw) * h;
-    if (!onBridge(x, z) && Math.abs(z) > 3 && Math.sin(pitch) * d < 7 && solidAt(x, z, 0.8)) { camD = Math.max(1.2, d - 0.5); break; }
+    if (!onBridge(x, z) && Math.sin(pitch) * d < 7 && solidAt(x, z, 0.8) && !solidAt(cx, cz, 0.3)) { camD = Math.max(1.2, d - 0.5); break; }
   }
+  if (me) me.visible = !myState.dead && camD > 1.1;   // too tight for a camera behind you: look through your own eyes
   const bobY = Math.sin(mv.bob) * 0.09 * mv.bobAmt, bobX = Math.cos(mv.bob * 0.5) * 0.045 * mv.bobAmt;
   camera.position.set(cx - Math.sin(yaw) * Math.cos(pitch) * camD, cy + 2 + Math.sin(pitch) * camD, cz - Math.cos(yaw) * Math.cos(pitch) * camD);
-  camera.position.y = Math.max(camera.position.y, groundAt(camera.position.x, camera.position.z) + 0.6, waterAt(camera.position.x, camera.position.z) + 0.3);
+  if (!inside) camera.position.y = Math.max(camera.position.y, groundAt(camera.position.x, camera.position.z) + 0.6, waterAt(camera.position.x, camera.position.z) + 0.3);
+  camera.position.y = Math.min(camera.position.y, roof);
   const side = bobX + mv.lean * 1.2;
   camera.position.y += bobY - mv.impact; camera.position.x -= side * Math.cos(yaw); camera.position.z += side * Math.sin(yaw);
   const lookUp = Math.max(0, -pitch) * 14; // looking up tilts the view towards the treetops and sky
@@ -1412,7 +1466,7 @@ function frame(now) {
   const k = Math.min(1, dt * 10);
   for (const o of others.values()) {
     o.x += (o.tx - o.x) * k; o.z += (o.tz - o.z) * k; o.ry = lerpAngle(o.ry, o.tr, k);
-    o.mesh.position.set(o.x, Math.max(groundAt(o.x, o.z), waterAt(o.x, o.z) - 1.1), o.z); o.mesh.rotation.y = o.ry;
+    o.mesh.position.set(o.x, roomAt(o.x, o.z) ? walkHeight(o.x, o.z, o.ty) : Math.max(groundAt(o.x, o.z), waterAt(o.x, o.z) - 1.1), o.z); o.mesh.rotation.y = o.ry;
     animateBody(o.mesh, o.anim, dt);
   }
   for (const o of mons.values()) {
@@ -1476,6 +1530,8 @@ function frame(now) {
     u.life -= dt; u.v.y -= 12 * dt; p.position.addScaledVector(u.v, dt); p.material.opacity = u.life / 0.8;
     if (u.life <= 0) { scene.remove(p); particles.splice(i, 1); }
   }
+  updateRooms(dt, cx, cy, cz, [{ x: cx, y: cy, z: cz }, ...[...others.values()].map(o => ({ x: o.x, y: o.ty || 0, z: o.z }))]);
+  drawMap(now);
   lighting(dt, now);
   weatherParticles(dt);
   composer.render();

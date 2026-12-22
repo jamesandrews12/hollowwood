@@ -74,7 +74,7 @@ const sm = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }
 const mix = (a, b, t) => a + (b - a) * t;
 export const JUNCTION = -20, CASTLE_X = -108, CROFT_X = -48;
 // house plots: [x, side of the road (1 = north, -1 = south), house style]
-export const LOTS = [[18, 1, 0], [34, 1, 1], [-36, 1, 2], [17, -1, 3], [33, -1, 1], [-32, -1, 0]];
+export const LOTS = [[18, 1, 0], [34, 1, 1], [-36, 1, 2], [17, -1, 3], [33, -1, 1], [-32, -1, 0], [-5, 1, 0], [-5, -1, 2]];
 export function roadZ(x) {
   return sm((Math.abs(x) - 7) / 28) * sm((-x - 8) / 26) * (4 * Math.sin(x / 19) + 1.8 * Math.sin(x / 9)) + sm((x - 148) / 25) * 4 * Math.sin(x / 22);
 }
@@ -133,21 +133,46 @@ export const SOLIDS = [];
   const box = (x, z, sx, sz) => SOLIDS.push([x - sx / 2, z - sz / 2, x + sx / 2, z + sz / 2]);
   LOTS.forEach(([X, f, v], i) => {
     const Z = PLOTS[i].Z, wide = v === 0 ? 4.55 : 3.82, deep = v === 1 ? 3.7 : 4.18;
-    box(X, Z, (wide - 0.52) * 2, (deep - 0.55) * 2);
+    box(X, Z, (wide - 0.52) * 2, (deep - 0.55) * 2); SOLIDS.at(-1).house = true;   // players may walk in; monsters may not
     if (v === 1 || v === 3) for (const k of [-1, 1]) box(X + k * wide, Z + f * (deep + 2.24), 0.3, 0.3);
   });
   for (const s of [-1, 1]) box(BRIDGE.mid, s * 2.13, BRIDGE.span * 2 + 2, 0.2);
   const { x: cx, z: cz } = CASTLE;
   for (const s of [-1, 1]) { box(cx + s * 7, cz + 12, 10, 1.1); box(cx + s * 12, cz, 1.1, 24); box(cx + s * 8, cz + 8, 7, 7); }
   box(cx, cz - 12, 24, 1.1);
+  for (const s of [-1, 1]) { box(cx + s * 5, cz - 7.8, 1.1, 7); box(cx + s * 2.86, cz - 9.6, 2.35, 0.24); }   // great hall and armour racks
+  box(cx, cz - 8.83, 1.64, 1.23);                                                                      // throne
   const { x: hx, z: hz } = CROFT;
   for (const s of [-1, 1]) { box(hx + s * 3.5, hz - 3, 3, 0.5); box(hx + s * 5, hz, 0.5, 6); }
   box(hx, hz + 3, 10, 0.5); box(hx - 3, hz + 1, 2, 1);
 }
-export function solidAt(x, z, r = 0.35) {
+export function solidAt(x, z, r = 0.35, player = false) {
+  for (const g of GIANTS) if (Math.abs(x - g.x) < 4 && Math.hypot(x - g.x, z - g.z) < g.r + r) return true;
   if (z > 40 || z < -45) return false;
-  for (const b of SOLIDS) if (x + r > b[0] && z + r > b[1] && x - r < b[2] && z - r < b[3]) return true;
+  for (const b of SOLIDS) if (!(player && b.house) && x + r > b[0] && z + r > b[1] && x - r < b[2] && z - r < b[3]) return true;
   return false;
+}
+// house plans, shared so the server knows who is indoors and which chest is where
+export const HOUSES = LOTS.map(([X, face, v], index) => {
+  const wide = v === 0 ? 4.55 : 3.82, deep = v === 1 ? 3.7 : 4.18;
+  return { X, Z: PLOTS[index].Z, Y: PLOTS[index].y, face, v, index, wide, deep, a: wide - 0.52, d: deep - 0.55, floors: v === 2 ? 3 : 2 };
+});
+export const indoors = (x, z) => HOUSES.find(h => Math.abs(x - h.X) < h.a && (z - h.Z) * h.face > -h.d && (z - h.Z) * h.face < h.d - 0.9);
+// one chest per upstairs room; what is inside depends on the trade
+export const CHEST_LOOT = [
+  { item: 'Silver penny', text: 'traded for 4 wood and 4 stone', wood: 4, stone: 4 }, { item: 'Iron rivets', text: '+6 stone', stone: 6 },
+  { item: 'Linen', text: '+6 fibre', fibre: 6 }, { item: 'Barley', text: 'eaten: +35 health, +20 warmth', hp: 35, warmth: 20 }];
+export const CHESTS = HOUSES.flatMap(h => Array.from({ length: h.floors - 1 }, (_, i) => ({ id: h.index + '/' + (i + 1), x: h.X, z: h.Z + h.face * (0.47 - h.deep), y: h.Y + 3.3 + i * 3, v: h.v })));
+// giant spruces, 300 m tall, in a belt round the edge of the world and a few inland
+export const GIANTS = [];
+for (let i = 0, k = 0; i < 4000 && GIANTS.length < 26; i++) {
+  const x = (hash(i, 61) * 2 - 1) * 212, z = (hash(i, 62) * 2 - 1) * 212, edge = Math.max(Math.abs(x), Math.abs(z));
+  if (edge < 150 && (k >= 5 || roadDist(x, z) < 24 || Math.hypot(x, z) < 60)) continue;
+  if (reserved(x, z, 8) || riverDist(x, z) < 9 || GIANTS.some(g => Math.hypot(g.x - x, g.z - z) < 48)) continue;
+  const h = height(x, z);
+  if (h < waterAt(x, z) + 1 || h > 48 || Math.abs(height(x + 3, z) - height(x - 3, z)) + Math.abs(height(x, z + 3) - height(x, z - 3)) > 7) continue;
+  if (edge < 150) k++;
+  GIANTS.push({ x, z, y: Math.min(h, height(x + 3, z), height(x - 3, z), height(x, z + 3), height(x, z - 3)), r: 2.6 });
 }
 
 export const BIOME_TREES = { ancient: 1.35, pine: 1.1, autumn: 1, haunted: 0.9, swamp: 0.5, grassland: 0.18, riverbank: 0, rock: 0.15, snow: 0, water: 0 };
