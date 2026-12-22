@@ -278,14 +278,75 @@ const MODEL_DEFS = {
   goblin: { file: 'goblin', height: 1.5, clips: { idle: 'Idle', walk: 'Walk', run: 'Run', attack: 'Weapon', death: 'Death' } },
   troll:  { file: 'troll',  height: 3.6, clips: { idle: 'Idle', walk: 'Walk', run: 'Run', attack: 'Punch', death: 'Death' } },
   witch:  { file: 'witch',  height: 2.0, clips: { idle: 'Idle', walk: 'Walk', run: 'Run', attack: 'Spell1', death: 'Death' } },
-  ogre:   { file: 'ogre_king', height: 6.2, procedural: true, clips: { idle: 'Idle', walk: 'Walk', run: 'Run', attack: 'Punch', death: 'Death' } },
+  ogre:   { file: 'ogre_king', height: 6.2, procedural: true, rig: true, clips: { idle: 'Idle', walk: 'Walk', run: 'Run', attack: 'Punch', death: 'Death' } },
 };
 const models = {};
+// ---------- auto-rig for a model with no skeleton (James's Ogre King) ----------
+// Builds hips, spine, head, shoulders, elbows, thighs and knees, and skins every vertex to them by body region.
+const OGRE_JOINTS = {
+  hips: [null, 0, 1.15, 0], spine: ['hips', 0, 1.3, 0], head: ['spine', 0, 2.15, 0],
+  armR: ['spine', 0.72, 2.05, 0], foreR: ['armR', 0.95, 1.55, 0.05], armL: ['spine', -0.6, 2.05, 0],
+  thighL: ['hips', -0.4, 1.1, 0], shinL: ['thighL', -0.55, 0.55, 0.05],
+  thighR: ['hips', 0.4, 1.1, 0], shinR: ['thighR', 0.55, 0.55, 0.05],
+};
+const sstep = (a, b, x) => { const t = THREE.MathUtils.clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+function autoRig(root) {
+  const src = []; root.traverse(o => { if (o.isMesh && !o.isSkinnedMesh) src.push(o); });
+  for (const mesh of src) {
+    const geo = mesh.geometry.clone(); geo.applyMatrix4(mesh.matrixWorld);
+    const names = Object.keys(OGRE_JOINTS), bones = {}, list = [];
+    for (const n of names) { const b = new THREE.Bone(); b.name = 'rig_' + n; bones[n] = b; list.push(b); }
+    for (const n of names) {
+      const [par, x, y, z] = OGRE_JOINTS[n], b = bones[n];
+      if (par) { const [, px, py, pz] = OGRE_JOINTS[par]; b.position.set(x - px, y - py, z - pz); bones[par].add(b); }
+      else b.position.set(x, y, z);
+    }
+    const idx = n => names.indexOf(n);
+    const pos = geo.attributes.position, N = pos.count;
+    const si = new Uint16Array(N * 4), sw = new Float32Array(N * 4);
+    for (let i = 0; i < N; i++) {
+      const x = pos.getX(i), y = pos.getY(i);
+      let a = 'hips', b = 'spine', w = sstep(1.0, 1.4, y); // default: torso blends hips -> spine
+      if (x < -0.37 && y > 2.35) { a = 'armL'; b = 'spine'; w = 1; }                                  // club head on the shoulder
+      else if (x < -0.5 && y > 1.55) { a = 'armL'; b = 'spine'; w = sstep(-0.42, -0.68, x); }          // club arm
+      else if (x > 0.62 && y > 0.7) {                                                                // free arm
+        if (y < 1.6) { a = 'foreR'; b = 'armR'; w = sstep(1.68, 1.45, y); } else { a = 'armR'; b = 'spine'; w = sstep(0.6, 0.85, x); }
+      }
+      else if (y > 2.1 && Math.abs(x) < 0.55) { a = 'head'; b = 'spine'; w = sstep(2.08, 2.3, y); }
+      else if (y < 1.2 && Math.abs(x) > 0.08) {                                                      // legs
+        const s = x < 0 ? 'L' : 'R';
+        if (y < 0.62) { a = 'shin' + s; b = 'thigh' + s; w = sstep(0.68, 0.45, y); }
+        else { a = 'thigh' + s; b = 'hips'; w = sstep(1.25, 0.95, y) * sstep(0.08, 0.22, Math.abs(x)); }
+      }
+      si[i * 4] = idx(a); si[i * 4 + 1] = idx(b); sw[i * 4] = w; sw[i * 4 + 1] = 1 - w;
+    }
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+    const sk = new THREE.SkinnedMesh(geo, mesh.material); sk.name = mesh.name;
+    sk.add(bones.hips); sk.bind(new THREE.Skeleton(list));
+    mesh.parent.add(sk); mesh.parent.remove(mesh);
+  }
+}
+// running / idle / attack poses for the rigged model; p = stride phase
+function poseRig(B, p, run, attack, now) {
+  const s = Math.sin(p), c = Math.cos(p), r = run;
+  B.thighL.rotation.x = -s * 0.75 * r;            B.thighR.rotation.x = s * 0.75 * r;
+  B.shinL.rotation.x = (0.15 + Math.max(0, c) * 1.25) * r;   B.shinR.rotation.x = (0.15 + Math.max(0, -c) * 1.25) * r;
+  B.hips.rotation.z = s * 0.06 * r; B.hips.rotation.y = s * 0.12 * r;
+  B.spine.rotation.x = 0.22 * r + Math.sin(now / 900) * 0.03 * (1 - r) + attack * 0.25;
+  B.spine.rotation.y = -s * 0.18 * r;
+  B.head.rotation.y = s * 0.12 * r; B.head.rotation.x = -0.15 * r + Math.sin(now / 1300) * 0.05 * (1 - r);
+  B.armR.rotation.x = -s * 0.7 * r - attack * 0.4; B.armR.rotation.z = 0.12 + 0.1 * r;
+  B.foreR.rotation.x = -(0.35 + Math.max(0, -s) * 0.6) * r - 0.1;
+  B.armL.rotation.x = s * 0.18 * r - attack * 1.9;   // club comes crashing down on attack
+  B.armL.rotation.z = -attack * 0.3;
+}
 const gltfLoader = new GLTFLoader();
 for (const [type, d] of Object.entries(MODEL_DEFS)) {
   gltfLoader.load(`models/${d.file}.glb`, gltf => {
     const root = gltf.scene;
     root.updateMatrixWorld(true);
+    if (d.rig) { autoRig(root); root.updateMatrixWorld(true); }
     const box = new THREE.Box3().setFromObject(root, true);
     const size = box.getSize(new THREE.Vector3());
     const scale = d.height / Math.max(size.y, 1e-4);
@@ -327,7 +388,8 @@ function makeMonster(type) {
     bar.position.y = MODEL_DEFS[type].height + 0.4;
     g.add(bar);
     if (def.boss) { const l = label('OGRE KING', '#f1c40f'); l.position.y = bar.position.y + 0.8; l.scale.set(5, 1.25, 1); g.add(l); }
-    g.userData = { bar, parts: { legs: [] }, flash: 0, mixer, actions, current, body, procedural: !!MODEL_DEFS[type].procedural, baseLift: body.position.y };
+    g.userData = { bar, parts: { legs: [] }, flash: 0, mixer, actions, current, body, procedural: !!MODEL_DEFS[type].procedural, baseLift: body.position.y, run: 0,
+      rig: MODEL_DEFS[type].rig ? Object.fromEntries(Object.keys(OGRE_JOINTS).map(n => [n, body.getObjectByName('rig_' + n)])) : null };
     scene.add(g);
     return g;
   }
@@ -1111,11 +1173,16 @@ function frame(now) {
       else playState(u, speed > MONSTERS[o.type].speed * 0.45 && MONSTERS[o.type].speed > 6 ? 'run' : 'walk');
       u.mixer.update(dt);
       if (u.procedural) {
-        u.walk = (u.walk || 0) + dt * (o.anim ? 5 : 1.2);
-        const st = o.anim ? 1 : 0.25;
-        u.body.position.y = u.baseLift + Math.abs(Math.sin(u.walk)) * 0.25 * st;
-        u.body.rotation.z = Math.sin(u.walk) * 0.07 * st;
-        u.body.rotation.x = (o.anim ? 0.06 : 0) + Math.sin(u.lunge * Math.PI) * 0.35;
+        u.run += ((o.anim ? 1 : 0) - u.run) * Math.min(1, dt * 5);
+        u.walk = (u.walk || 0) + dt * (2 + u.run * 5.5);
+        const atk = Math.sin(Math.min(1, u.lunge) * Math.PI);
+        if (u.rig) {
+          poseRig(u.rig, u.walk, u.run, atk, now);
+          u.body.position.y = u.baseLift + Math.abs(Math.cos(u.walk)) * 0.22 * u.run; // lifts on each stride
+        } else {
+          u.body.position.y = u.baseLift + Math.abs(Math.sin(u.walk)) * 0.25 * u.run;
+          u.body.rotation.x = Math.sin(u.lunge * Math.PI) * 0.35;
+        }
       }
     }
     o.mesh.position.set(o.x + Math.sin(o.ry) * lunge, y, o.z + Math.cos(o.ry) * lunge);
