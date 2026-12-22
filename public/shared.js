@@ -29,8 +29,47 @@ export function height(x, z) {
   // rock shelves: noise thresholds give sudden steps, i.e. cliff walls around clearings
   const c = fbm(x * 0.018 + 100, z * 0.018 - 60, 4);
   const cliffs = (smooth(0.54, 0.575, c) * 9 + smooth(0.62, 0.65, c) * 8) * smooth(30, 70, d);
-  return (hills + mountains + detail + cliffs) * smooth(14, 48, d) + border;
+  let h = (hills + mountains + detail + cliffs) * smooth(14, 48, d) + border;
+  // V3: carve the river valley, its lakes and the waterfall steps
+  const bank = riverDist(x, z), wl = riverLevel(z);
+  if (bank < 60) {
+    h = h + (wl + 1.6 - h) * (1 - smooth(4, 55, bank)) * (h > wl ? 1 : 0.5);   // valley slopes down to the water
+    const bed = wl - 2.2 - (1 - smooth(-12, 0, bank)) * 1.6;                     // deeper in the middle
+    h = h + (bed - h) * (1 - smooth(-1.5, 3, bank));
+  }
+  return h;
 }
+
+// ---------- V3 wilderness: river, lakes, waterfalls and biomes (from James's Hollowwood V3 script) ----------
+export function riverX(z) { return 70 + Math.sin(z / 57) * 31 + (vnoise(3.7, z / 74) - 0.5) * 28; }
+export function riverWidth(z) { return 5 + smooth(0.42, 1, Math.cos((z - 90) / 51)) * 18; }   // widens into lakes
+export function riverDist(x, z) { return Math.abs(x - riverX(z)) - riverWidth(z); }        // < 0 means in the water
+// the river steps down from north to south; each step is a waterfall
+export function riverLevel(z) {
+  const t = (z + HALF) / 130, f = Math.floor(t);
+  return 4 - 3.2 * (f + smooth(0.93, 1, t - f));
+}
+// water surface at a point (river or the lowland lakes)
+export function waterAt(x, z) {
+  return riverDist(x, z) < 1.5 ? Math.max(WATER, riverLevel(z)) : WATER;
+}
+export function biome(x, z, h = height(x, z)) {
+  if (h < waterAt(x, z)) return 'water';
+  if (h > 60) return 'snow';
+  const slope = Math.abs(height(x + 1.5, z) - h) + Math.abs(height(x, z + 1.5) - h);
+  if (slope > 2.6 || h > 42) return 'rock';
+  const bank = riverDist(x, z);
+  if (bank < 3) return 'riverbank';
+  const temp = fbm(x * 0.0024 + 300, z * 0.0024, 3) - h * 0.002;
+  const wet = fbm(x * 0.0038 - 200, z * 0.0038 + 50, 4) + (1 - smooth(0, 55, bank)) * 0.25;
+  if (wet > 0.72 && bank < 32) return 'swamp';
+  if (temp < 0.4) return 'pine';
+  if (wet < 0.5) return 'grassland';
+  if (temp > 0.52 && wet > 0.5) return 'autumn';
+  if (vnoise(x / 180 + 45, z / 180) > 0.78 && wet > 0.5) return 'haunted';
+  return 'ancient';
+}
+export const BIOME_TREES = { ancient: 1.35, pine: 1.1, autumn: 1, haunted: 0.9, swamp: 0.5, grassland: 0.18, riverbank: 0, rock: 0.15, snow: 0, water: 0 };
 
 // ---------- weather ----------
 // wet/cold: per-second effect on players · dmg: hp per second · rest is visuals

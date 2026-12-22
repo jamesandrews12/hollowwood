@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { HALF, MONSTERS, RECIPES, YIELD, DAY_LENGTH, WEATHERS, WATER, height } from './public/shared.js';
+import { HALF, MONSTERS, RECIPES, YIELD, DAY_LENGTH, WEATHERS, WATER, height, waterAt, biome, BIOME_TREES } from './public/shared.js';
 
 const PORT = process.env.PORT || 3000;
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
@@ -57,11 +57,14 @@ function spawnResources() {
     const x = rand(-HALF + 30, HALF - 30), z = rand(-HALF + 30, HALF - 30);
     if (Math.hypot(x, z) < 14) continue;
     const h = height(x, z);
-    if (h < WATER + 0.6) continue;
+    if (h < waterAt(x, z) + 0.6) continue;
     const slope = Math.abs(height(x + 1, z) - h) + Math.abs(height(x, z + 1) - h);
-    const roll = Math.random();
-    const type = (h > 34 || slope > 1.1) ? 'rock' : roll < 0.6 ? 'tree' : roll < 0.8 ? 'fern' : 'rock';
-    if (type === 'tree' && Math.random() < 0.35 && h > 18) continue;
+    const roll = Math.random(), b = biome(x, z, h);
+    // biomes decide the mix: dense ancient forest, open grassland, ferny swamps, bare rock
+    const treeChance = 0.6 * Math.min(1.4, BIOME_TREES[b] ?? 1) / 1.4 + 0.1;
+    const fernChance = b === 'swamp' || b === 'ancient' ? 0.3 : b === 'grassland' ? 0.08 : 0.18;
+    const type = (h > 34 || slope > 1.1 || b === 'rock') ? 'rock' : roll < treeChance ? 'tree' : roll < treeChance + fernChance ? 'fern' : 'rock';
+    if (type === 'tree' && Math.random() > (BIOME_TREES[b] ?? 1) / 1.35) continue;
     const id = nextId++;
     resources.set(id, { id, type, x, z, hp: { tree: 5, rock: 7, fern: 2 }[type], gone: 0, s: rand(0.8, 1.4) });
   }
@@ -113,6 +116,7 @@ wss.on('connection', ws => {
       if (process.env.HW_DEBUG && /^\/time \d+$/.test(text)) { // hour of day, 0-23
         clock = (day - 1) * DAY_LENGTH + (((+text.slice(6) - 6 + 24) % 24) / 24) * DAY_LENGTH; return;
       }
+      if (process.env.HW_DEBUG && /^\/tp -?\d+ -?\d+$/.test(text)) { const [, a, b] = text.split(' '); me.x = clampW(+a); me.z = clampW(+b); send(me.ws, { t: 'respawn', x: me.x, z: me.z }); return; }
       if (process.env.HW_DEBUG && /^\/spawn \w+$/.test(text) && MONSTERS[text.slice(7)]) { // appears 30 m in front of you
         const before = new Set(monsters.keys()); spawnMonster(text.slice(7), me);
         for (const m of monsters.values()) if (!before.has(m.id)) { m.x = me.x + Math.sin(me.ry) * 30; m.z = me.z + Math.cos(me.ry) * 30; }
@@ -389,7 +393,7 @@ function tick(dt) {
     const nearFire = fires.some(f => Math.hypot(f.x - p.x, f.z - p.z) < 7);
     const underRoof = shelters.some(s => Math.hypot(s.x - p.x, s.z - p.z) < 2.6);
     const sheltered = underRoof || walls.some(w => Math.hypot(w.x - p.x, w.z - p.z) < 4);
-    const inWater = height(p.x, p.z) < WATER;
+    const inWater = height(p.x, p.z) < waterAt(p.x, p.z);
     // wetness
     p.wet += (nearFire ? -15 : inWater ? 25 : underRoof ? Math.min(-2, wx('wet')) : wx('wet') * (sheltered ? 0.4 : 1)) * dt;
     p.wet = Math.max(0, Math.min(100, p.wet));

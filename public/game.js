@@ -8,7 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
-import { HALF, WORLD, WATER, height, fbm, MONSTERS, RECIPES, DAY_LENGTH, WEATHERS } from './shared.js';
+import { HALF, WORLD, WATER, height, fbm, MONSTERS, RECIPES, DAY_LENGTH, WEATHERS, waterAt, biome, riverX, riverWidth, riverLevel, riverDist } from './shared.js';
 
 const $ = id => document.getElementById(id);
 const HIGH = (() => { try { return localStorage.getItem('hw-quality') !== 'low'; } catch { return true; } })();
@@ -163,6 +163,11 @@ terrainMat.onBeforeCompile = sh => {
     .replace('#include <color_fragment>', `#include <color_fragment>
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.94, 0.97), vSnow);`);
 };
+const BIOME_TINT = {
+  ancient: new THREE.Color(0.9, 1.0, 0.85), pine: new THREE.Color(0.8, 0.9, 0.82), grassland: new THREE.Color(1.15, 1.12, 0.8),
+  swamp: new THREE.Color(0.7, 0.72, 0.55), autumn: new THREE.Color(1.25, 0.95, 0.6), haunted: new THREE.Color(0.62, 0.7, 0.66),
+  riverbank: new THREE.Color(1.15, 1.05, 0.85), rock: new THREE.Color(1, 1, 1), snow: new THREE.Color(1.1, 1.12, 1.15), water: new THREE.Color(0.7, 0.68, 0.6),
+};
 {
   const geo = new THREE.PlaneGeometry(WORLD, WORLD, SEG, SEG);
   geo.rotateX(-Math.PI / 2);
@@ -176,7 +181,12 @@ terrainMat.onBeforeCompile = sh => {
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), ny = nrm.getY(i);
     c.copy(moss).lerp(earth, S(fbm(x * 0.04 + 50, z * 0.04, 3), 0.42, 0.62));
-    if (y < WATER + 1.2) c.lerp(mud, THREE.MathUtils.clamp((WATER + 1.2 - y) / 1.2, 0, 1));
+    // V3 biomes tint the forest floor, blended softly with a few neighbours
+    const bt = new THREE.Color(0, 0, 0);
+    for (const [ox, oz] of [[0, 0], [6, 0], [-6, 0], [0, 6], [0, -6]]) bt.add(BIOME_TINT[biome(x + ox, z + oz)] || BIOME_TINT.ancient);
+    c.multiply(bt.multiplyScalar(0.2));
+    const wl = waterAt(x, z);
+    if (y < wl + 1.2) c.lerp(mud, THREE.MathUtils.clamp((wl + 1.2 - y) / 1.2, 0, 1));
     const rk = Math.min(1, S(1 - ny, 0.12, 0.3) + S(y, 26, 36) * 0.8);
     c.lerp(new THREE.Color(0.95, 0.95, 0.92), rk);
     colors.push(c.r, c.g, c.b);
@@ -191,16 +201,40 @@ terrainMat.onBeforeCompile = sh => {
   scene.add(ground);
 }
 // lakes
+const tmpMat4 = new THREE.Matrix4();
 const waterMat = new THREE.MeshStandardMaterial({ color: 0x1a3540, roughness: 0.08, metalness: 0.55, normalMap: waterNormal, normalScale: new THREE.Vector2(0.6, 0.6), transparent: true, opacity: 0.88 });
 const water = new THREE.Mesh(new THREE.PlaneGeometry(WORLD, WORLD), waterMat);
 water.rotation.x = -Math.PI / 2; water.position.y = WATER; scene.add(water);
+// V3 river: a ribbon that follows the winding course, widening into lakes and dropping over waterfalls
+const riverFoam = [];
+{
+  const ACROSS = 14, pos = [], idx = [], STEP = 1.5;
+  const rows = Math.floor((WORLD - 20) / STEP);
+  for (let r = 0; r <= rows; r++) {
+    const z = -HALF + 10 + r * STEP, cx = riverX(z), w = riverWidth(z) + 2.5, y = riverLevel(z);
+    for (let a = 0; a <= ACROSS; a++) pos.push(cx - w + (a / ACROSS) * w * 2, y, z);
+    if (Math.abs(riverLevel(z + STEP) - y) > 0.15) for (let k = 0; k < 6; k++) riverFoam.push({ x: cx + (Math.random() * 2 - 1) * riverWidth(z), z: z + Math.random() * 3, y: y - Math.random() * 3 });
+  }
+  for (let r = 0; r < rows; r++) for (let a = 0; a < ACROSS; a++) {
+    const i = r * (ACROSS + 1) + a; idx.push(i, i + ACROSS + 1, i + 1, i + 1, i + ACROSS + 1, i + ACROSS + 2);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  const uv = []; for (let i = 0; i < pos.length; i += 3) uv.push(pos[i] * 0.05, pos[i + 2] * 0.05); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  const riverMat = waterMat.clone(); riverMat.color.set(0x24464a); riverMat.side = THREE.DoubleSide;
+  const river = new THREE.Mesh(g, riverMat); river.receiveShadow = true; scene.add(river);
+  // white water and mist at each waterfall
+  const foam = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 7, 5), new THREE.MeshStandardMaterial({ color: 0xe8f0f0, roughness: 0.6, transparent: true, opacity: 0.7, depthWrite: false }), riverFoam.length || 1);
+  riverFoam.forEach((f, i) => foam.setMatrixAt(i, tmpMat4.compose(new THREE.Vector3(f.x, f.y, f.z), new THREE.Quaternion(), new THREE.Vector3(1.2 + Math.random(), 0.5, 1 + Math.random()))));
+  foam.count = riverFoam.length; scene.add(foam);
+  window.__riverFoam = foam;
+}
 
 // puddles: in small dips of the ground, filled by rain
 const puddleMat = new THREE.MeshStandardMaterial({ color: 0x2a3036, roughness: 0.04, metalness: 0.8, transparent: true, opacity: 0, normalMap: waterNormal, normalScale: new THREE.Vector2(0.15, 0.15), polygonOffset: true, polygonOffsetFactor: -4 });
 const puddleSpots = [];
 for (let x = -HALF + 40; x < HALF - 40; x += 5) for (let z = -HALF + 40; z < HALF - 40; z += 5) {
   const h = height(x, z);
-  if (h < WATER + 0.4 || h > 25 || Math.hypot(x, z) < 6 || fbm(x * 0.3, z * 0.3, 2) > 0.42) continue;
+  if (h < waterAt(x, z) + 0.4 || h > 25 || Math.hypot(x, z) < 6 || fbm(x * 0.3, z * 0.3, 2) > 0.42) continue;
   if (h < height(x + 3, z) && h < height(x - 3, z) && h < height(x, z + 3) && h < height(x, z - 3)) puddleSpots.push({ x, z, y: h + 0.06, r: 1 + Math.random() * 2.4 });
 }
 const puddles = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2), puddleMat, Math.max(1, puddleSpots.length));
@@ -527,6 +561,12 @@ function addRes(r) {
     const im = IM[k], i = im.count++;
     im.setMatrixAt(i, resMatrix(r));
     if (scanned[k]) tmpC.setScalar(0.85 + (r.id % 7) / 50); else tmpC.setHSL(k === 'rock' ? 0 : k === 'fern' ? 0.26 + (r.id % 5) * 0.015 : 0.28 + (r.id % 7) * 0.012, k === 'rock' ? 0 : 0.25, k.endsWith('F') || k === 'fern' ? 0.75 + (r.id % 5) * 0.06 : 0.85 + (r.id % 4) * 0.05);
+    if (k.endsWith('F')) { // V3 biome foliage: autumn golds and reds, grim haunted woods, dark highland pines
+      const b = biome(r.x, r.z);
+      if (b === 'autumn' && k === 'oakF') tmpC.setHSL(0.04 + (r.id % 5) * 0.02, 0.6, 0.55 + (r.id % 3) * 0.06);
+      else if (b === 'haunted') tmpC.setHSL(0.3, 0.12, 0.42);
+      else if (b === 'pine') tmpC.multiplyScalar(0.85);
+    }
     im.setColorAt(i, tmpC);
     slot.idx.push(i);
     im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
@@ -585,7 +625,7 @@ loadScan('fern_02', m => {
   let seed = 9173; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const spots = n => { const out = []; for (let i = 0; i < n * 20 && out.length < n; i++) {
     const x = (rnd() * 2 - 1) * (HALF - 30), z = (rnd() * 2 - 1) * (HALF - 30), h = height(x, z);
-    if (h < WATER + 0.6 || h > 30 || Math.hypot(x, z) < 12) continue;
+    if (h < waterAt(x, z) + 0.6 || h > 30 || Math.hypot(x, z) < 12) continue;
     if (Math.abs(height(x + 1.5, z) - h) > 0.7 || fbm(x * 0.02 + 7, z * 0.02, 2) < 0.45) continue;
     out.push({ x, z, h, r: rnd() * 6.28, s: 0.8 + rnd() * 0.5 }); } return out; };
   const place = (name, n, width) => loadScan(name, m => {
@@ -633,7 +673,7 @@ function placeUnder(cx, cz) {
   for (let i = 0; i < (UNDER + PEBBLES) * 3 && (nf < UNDER || np < PEBBLES); i++) {
     const x = cx + (Math.random() * 2 - 1) * GRASS_R, z = cz + (Math.random() * 2 - 1) * GRASS_R;
     const h = height(x, z);
-    if (h < WATER + 0.3 || h > 34) continue;
+    if (h < waterAt(x, z) + 0.3 || h > 34) continue;
     const steep = Math.abs(height(x + 0.8, z) - h) > 0.55;
     if (!steep && nf < UNDER && fbm(x * 0.07 + 30, z * 0.07, 2) > 0.5) {
       const s = 0.6 + Math.random() * 0.7;
@@ -659,7 +699,7 @@ function placeGrass(cx, cz) {
   for (let i = 0; i < GRASS * 1.6 && n < GRASS; i++) {
     const x = cx + (Math.random() * 2 - 1) * GRASS_R, z = cz + (Math.random() * 2 - 1) * GRASS_R;
     const h = height(x, z);
-    if (h < WATER + 0.5 || h > 30) continue;
+    if (h < waterAt(x, z) + 0.5 || h > 30) continue;
     if (Math.abs(height(x + 0.8, z) - h) > 0.55) continue;
     const dens = fbm(x * 0.04, z * 0.04, 3); if (dens < 0.38) continue;
     e.set((Math.random() - 0.5) * 0.4, Math.random() * Math.PI, (Math.random() - 0.5) * 0.4);
@@ -1124,7 +1164,7 @@ function updateMovement(dt, now) {
   const free = !chatting && !$('pack').classList.contains('open');
   if (free) { if (keys.KeyW) fz += 1; if (keys.KeyS) fz -= 1; if (keys.KeyA) fx += 1; if (keys.KeyD) fx -= 1; }
   const ground = height(myState.x, myState.z);
-  const depth = WATER - ground;
+  const WL = waterAt(myState.x, myState.z), depth = WL - ground;
   const lim = HALF - 30;
   for (const t of ['slideT', 'slideCd', 'dodgeT', 'dodgeCd', 'rollT', 'rollWindow', 'jumpBuf', 'regenDelay']) mv[t] = Math.max(0, mv[t] - dt);
   // stamina
@@ -1206,11 +1246,11 @@ function updateMovement(dt, now) {
 
   if (mv.swimming) {
     // float near the surface; Space up, C down
-    let target = THREE.MathUtils.clamp((WATER - 1.45 - mv.wy) * 5, -2, 2);
+    let target = THREE.MathUtils.clamp((WL - 1.45 - mv.wy) * 5, -2, 2);
     if (free && keys.Space) target = 3.5;
     if (crouchKey) target = -3;
     mv.vy += (target - mv.vy) * (1 - Math.exp(-8 * dt));
-    mv.wy = Math.max(g2, Math.min(WATER - 1.2, mv.wy + mv.vy * dt));
+    mv.wy = Math.max(g2, Math.min(WL - 1.2, mv.wy + mv.vy * dt));
     mv.yOff = mv.wy - g2; mv.grounded = false; mv.coyote = 0; mv.jumpBuf = 0;
     mv.slideT = mv.dodgeT = mv.rollT = 0;
   } else {
@@ -1235,7 +1275,7 @@ function updateMovement(dt, now) {
   }
 
   // oxygen: head under water drains it, then you drown
-  const feet = g2 + mv.yOff, underwater = feet + 1.65 * mv.h < WATER;
+  const feet = g2 + mv.yOff, underwater = feet + 1.65 * mv.h < waterAt(myState.x, myState.z);
   if (underwater) {
     mv.oxygen = Math.max(0, mv.oxygen - 5 * dt);
     if (mv.oxygen <= 0 && (mv.drownT += dt) >= 1) { mv.drownT -= 1; selfHurt(8, 'drowning'); }
@@ -1286,7 +1326,7 @@ function frame(now) {
   const camD = 9 - (1 - mv.h) * 3;
   const bobY = Math.sin(mv.bob) * 0.09 * mv.bobAmt, bobX = Math.cos(mv.bob * 0.5) * 0.045 * mv.bobAmt;
   camera.position.set(cx - Math.sin(yaw) * Math.cos(pitch) * camD, cy + 2 + Math.sin(pitch) * camD, cz - Math.cos(yaw) * Math.cos(pitch) * camD);
-  camera.position.y = Math.max(camera.position.y, height(camera.position.x, camera.position.z) + 0.6, WATER + 0.3);
+  camera.position.y = Math.max(camera.position.y, height(camera.position.x, camera.position.z) + 0.6, waterAt(camera.position.x, camera.position.z) + 0.3);
   const side = bobX + mv.lean * 1.2;
   camera.position.y += bobY - mv.impact; camera.position.x -= side * Math.cos(yaw); camera.position.z += side * Math.sin(yaw);
   const lookUp = Math.max(0, -pitch) * 14; // looking up tilts the view towards the treetops and sky
@@ -1298,7 +1338,7 @@ function frame(now) {
   const k = Math.min(1, dt * 10);
   for (const o of others.values()) {
     o.x += (o.tx - o.x) * k; o.z += (o.tz - o.z) * k; o.ry = lerpAngle(o.ry, o.tr, k);
-    o.mesh.position.set(o.x, Math.max(height(o.x, o.z), WATER - 1.1), o.z); o.mesh.rotation.y = o.ry;
+    o.mesh.position.set(o.x, Math.max(height(o.x, o.z), waterAt(o.x, o.z) - 1.1), o.z); o.mesh.rotation.y = o.ry;
     animateBody(o.mesh, o.anim, dt);
   }
   for (const o of mons.values()) {
