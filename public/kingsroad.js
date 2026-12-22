@@ -450,7 +450,7 @@ const w={T:THREE,kr:null,scene:null,getGroundHeight:groundAt,
        for(const a of [-1,1]){
          parts.push({x:a,y:1.18,z:k*.71,sx:.12,sy:.94,sz:.09,color:0x513724});
          const wheel=new T.Group();wheel.position.set(a*.82,.56,k*.84);
-         const ring=new T.Mesh(s.meshes.ring,s.mats.timber);wheel.add(ring);
+         const ring=new T.Mesh(s.meshes.ring,s.mats.rim??=Object.assign(s.mats.timber.clone(),{color:new T.Color(0x7a5236)}));wheel.add(ring);
          const spokes=[];
          for(let i=0;i<6;i++)spokes.push({x:0,y:0,z:0,sx:1,sy:.04,sz:.055,rz:i*Math.PI/6,color:0x68452b});
          spokes.push({x:0,y:0,z:0,sx:.18,sy:.18,sz:.24,color:0x433222});

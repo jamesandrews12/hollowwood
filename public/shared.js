@@ -155,13 +155,13 @@ export const BIOME_TREES = { ancient: 1.35, pine: 1.1, autumn: 1, haunted: 0.9, 
 // ---------- weather ----------
 // wet/cold: per-second effect on players · dmg: hp per second · rest is visuals
 export const WEATHERS = {
-  clear:     { label: 'Clear',        wet: -6,  cold: 0,    dmg: 0,   fog: 0.004, rain: 0,   snow: 0, sand: 0, wind: 0.3, dark: 0,    tint: 0x9fc3dd },
-  cloudy:    { label: 'Overcast',     wet: -3,  cold: 0.3,  dmg: 0,   fog: 0.008, rain: 0,   snow: 0, sand: 0, wind: 0.7, dark: 0.3,  tint: 0x7f8c96 },
-  rain:      { label: 'Heavy Rain',   wet: 9,   cold: 0.9,  dmg: 0,   fog: 0.015, rain: 0.6, snow: 0, sand: 0, wind: 1.1, dark: 0.5,  tint: 0x56626c },
-  storm:     { label: 'Thunderstorm', wet: 15,  cold: 1.3,  dmg: 0,   fog: 0.02,  rain: 1,   snow: 0, sand: 0, wind: 2.2, dark: 0.75, tint: 0x2f3740 },
-  fog:       { label: 'Dense Fog',    wet: 1,   cold: 0.5,  dmg: 0,   fog: 0.045, rain: 0,   snow: 0, sand: 0, wind: 0.1, dark: 0.35, tint: 0xa9b0b3 },
-  sandstorm: { label: 'Sandstorm',    wet: -12, cold: -0.4, dmg: 1.6, fog: 0.06,  rain: 0,   snow: 0, sand: 1, wind: 3.2, dark: 0.4,  tint: 0xc79a5b },
-  blizzard:  { label: 'Blizzard',     wet: 5,   cold: 3.2,  dmg: 0,   fog: 0.05,  rain: 0,   snow: 1, sand: 0, wind: 2.8, dark: 0.45, tint: 0xd5dde4 },
+  clear:     { label: 'Broken Cloud',  wet: -6,  cold: 0,    dmg: 0,   fog: 0.0055, mist: 0.55, rain: 0,   snow: 0, sand: 0, wind: 0.4, dark: 0.08, tint: 0x8d948c },
+  cloudy:    { label: 'Overcast',      wet: -3,  cold: 0.3,  dmg: 0,   fog: 0.009,  mist: 0.75, rain: 0,   snow: 0, sand: 0, wind: 0.8, dark: 0.48, tint: 0x5f6766 },
+  rain:      { label: 'Heavy Rain',    wet: 9,   cold: 0.9,  dmg: 0,   fog: 0.015,  mist: 0.85, rain: 0.6, snow: 0, sand: 0, wind: 1.2, dark: 0.64, tint: 0x434b4e },
+  storm:     { label: 'Thunderstorm',  wet: 15,  cold: 1.3,  dmg: 0,   fog: 0.019,  mist: 0.7,  rain: 1,   snow: 0, sand: 0, wind: 2.4, dark: 0.82, tint: 0x242a2f },
+  fog:       { label: 'Witching Fog',  wet: 1,   cold: 0.5,  dmg: 0,   fog: 0.042,  mist: 1.2,  rain: 0,   snow: 0, sand: 0, wind: 0.1, dark: 0.45, tint: 0x7d847f },
+  sandstorm: { label: 'Sandstorm',     wet: -12, cold: -0.4, dmg: 1.6, fog: 0.06,   mist: 0.6,  rain: 0,   snow: 0, sand: 1, wind: 3.2, dark: 0.5,  tint: 0x9a7444 },
+  blizzard:  { label: 'Blizzard',      wet: 5,   cold: 3.2,  dmg: 0,   fog: 0.05,   mist: 0.9,  rain: 0,   snow: 1, sand: 0, wind: 2.8, dark: 0.5,  tint: 0xa3abb0 },
 };
 
 export const MONSTERS = {

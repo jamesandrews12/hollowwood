@@ -9,6 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { HALF, WORLD, WATER, height, fbm, MONSTERS, RECIPES, DAY_LENGTH, WEATHERS, waterAt, biome, riverX, riverWidth, riverLevel, riverDist, reserved, roadDist, onBridge, groundAt, solidAt } from './shared.js';
+import { atmos } from './atmosphere.js';
 import { buildKingsRoad, updateKingsRoad, treeSet } from './kingsroad.js';
 
 const $ = id => document.getElementById(id);
@@ -53,16 +54,17 @@ if (HIGH) {
 }
 composer.addPass(new OutputPass());
 const grade = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, uSat: { value: 0.68 }, uVig: { value: 0.6 }, uContrast: { value: 1.14 } },
+  uniforms: { tDiffuse: { value: null }, uSat: { value: 0.66 }, uVig: { value: 0.75 }, uContrast: { value: 1.16 }, uTime: { value: 0 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float uSat; uniform float uVig; uniform float uContrast; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uSat; uniform float uVig; uniform float uContrast; uniform float uTime; varying vec2 vUv;
     void main(){
       vec3 c = texture2D(tDiffuse, vUv).rgb;
       float l = dot(c, vec3(0.299, 0.587, 0.114));
       c = mix(vec3(l), c, uSat);                       // muted, washed-out colour
       c = (c - 0.5) * uContrast + 0.5;                 // deeper shadows, brighter highlights
-      c += vec3(-0.012, 0.004, -0.018) * (1.0 - l);    // cool green-grey shadows
-      c *= mix(vec3(1.0), vec3(1.04, 1.0, 0.93), l);   // warm highlights
+      c += vec3(0.004, 0.006, -0.012) * (1.0 - l);     // olive-black shadows
+      c *= mix(vec3(0.96, 1.0, 0.95), vec3(1.07, 1.02, 0.90), smoothstep(0.1, 0.8, l)); // bone-coloured highlights
+      c += (fract(sin(dot(vUv + fract(uTime), vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.028; // film grain
       float d = distance(vUv, vec2(0.5));
       c *= 1.0 - uVig * smoothstep(0.32, 0.85, d);     // dark vignette
       gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
@@ -132,11 +134,34 @@ const barkPhoto = photo('bark_brown_02_Diffuse', true, 1, 3), barkNrm = photo('b
 // ---------- sky ----------
 const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false,
-  uniforms: { top: { value: new THREE.Color() }, bottom: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color(1, 0.9, 0.7) }, sunAmt: { value: 1 } },
+  uniforms: { top: { value: new THREE.Color() }, bottom: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color(1, 0.88, 0.68) }, sunAmt: { value: 1 },
+    uTime: { value: 0 }, uCover: { value: 0.5 }, uFlash: { value: 0 }, moonAmt: { value: 0 } },
   vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-  fragmentShader: `uniform vec3 top; uniform vec3 bottom; uniform vec3 sunDir; uniform vec3 sunCol; uniform float sunAmt; varying vec3 vDir;
-    void main(){ float h = clamp(vDir.y*1.6+0.15,0.0,1.0); vec3 c = mix(bottom, top, h);
-      float s = max(dot(normalize(vDir), normalize(sunDir)),0.0); c += sunCol * (pow(s,600.0)*3.0 + pow(s,8.0)*0.35) * sunAmt;
+  fragmentShader: `uniform vec3 top; uniform vec3 bottom; uniform vec3 sunDir; uniform vec3 sunCol; uniform float sunAmt; uniform float uTime; uniform float uCover; uniform float uFlash; uniform float moonAmt; varying vec3 vDir;
+    float h2(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x), mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x), f.y); }
+    float fb(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 6; i++){ s += a*n2(p); p = mat2(1.6,1.2,-1.2,1.6)*p + 3.1; a *= 0.5; } return s; }
+    void main(){
+      vec3 d = normalize(vDir), sd = normalize(sunDir);
+      float h = clamp(d.y*1.6+0.1, 0.0, 1.0);
+      vec3 c = mix(bottom, top, h);
+      float s = max(dot(d, sd), 0.0);
+      // two sheets of ragged cloud sliding over each other
+      vec2 p = d.xz / (max(d.y, 0.0) + 0.16);
+      vec2 warp = vec2(fb(p*0.7 + uTime*0.006), fb(p*0.7 + 9.0 - uTime*0.005));
+      float a = fb(p*0.9 + warp*1.3 + vec2(uTime*0.012, 0.0));
+      float b = fb(p*2.3 - warp + vec2(uTime*0.02, 4.0));
+      float cl = smoothstep(0.78 - uCover*0.62, 1.0 - uCover*0.42, a*0.75 + b*0.35 + 0.08);
+      float thick = smoothstep(0.35, 0.85, a);
+      vec3 lit = mix(top, bottom, 0.55) * 1.25, belly = top * 0.30;
+      vec3 cc = mix(lit, belly, thick);
+      cc += sunCol * pow(s, 5.0) * (1.0 - thick) * 0.55 * sunAmt;            // silver linings round the sun
+      c += sunCol * (pow(s,900.0)*4.0 + pow(s,10.0)*0.30) * sunAmt;
+      float m = max(dot(d, normalize(vec3(-sd.x, 0.6, -sd.z))), 0.0);        // a pale moon behind the cloud
+      c += vec3(0.75,0.82,0.95) * (smoothstep(0.9990, 0.9994, m)*0.8 + pow(m,60.0)*0.10) * moonAmt;
+      cc += vec3(0.30,0.34,0.42) * pow(m, 24.0) * (1.0 - thick) * 0.35 * moonAmt;
+      c = mix(c, cc, cl * smoothstep(-0.02, 0.22, d.y));
+      c += vec3(0.55,0.62,0.8) * uFlash * (0.25 + 0.75*b);                   // lightning inside the clouds
       gl_FragColor = vec4(c,1.0); }`,
 });
 const sky = new THREE.Mesh(new THREE.SphereGeometry(800, 32, 16), skyMat);
@@ -148,7 +173,7 @@ scene.add(stars);
 
 // ---------- terrain ----------
 const SEG = HIGH ? 320 : 180;
-const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: groundPhoto, normalMap: groundNrm, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.95, metalness: 0 });
+const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: groundPhoto, normalMap: groundNrm, normalScale: new THREE.Vector2(1.9, 1.9), roughness: 0.95, metalness: 0 });
 // blend in rock (projected from three sides so cliffs aren't stretched) and snow
 terrainMat.onBeforeCompile = sh => {
   sh.uniforms.rockMap = { value: rockPhoto };
@@ -156,13 +181,32 @@ terrainMat.onBeforeCompile = sh => {
     sh.vertexShader.replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
       vRock = aRock; vSnow = aSnow; vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNrm = normalize(mat3(modelMatrix) * objectNormal);`);
   sh.fragmentShader = 'uniform sampler2D rockMap; varying float vRock; varying float vSnow; varying vec3 vWPos; varying vec3 vWNrm;\n' +
-    sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+    sh.fragmentShader.replace('#include <map_fragment>', `
+      // forest floor: the photo is sampled at three sizes and angles so it never visibly repeats
+      vec2 gu = vMapUv; mat2 gr = mat2(0.80, 0.60, -0.60, 0.80);
+      vec3 g1 = texture2D(map, gu).rgb, g2 = texture2D(map, gr * gu * 0.43 + 0.37).rgb, g3 = texture2D(map, gr * gu * 2.7).rgb;
+      float nA = hwFbm(vWPos.xz * 0.045), nB = hwFbm(vWPos.xz * 0.23 + 17.0), nC = hwNoise(vWPos.xz * 1.9);
+      vec3 gnd = mix(g1, g2, smoothstep(0.35, 0.65, nB)) * (0.62 + 0.76 * dot(g3, vec3(0.333)) * 1.6);
+      float lum = dot(gnd, vec3(0.333));
+      // trodden bare earth, damp leaf litter and moss, each settling into the texture's own hollows
+      float bare = smoothstep(0.42, 0.58, nA + (nB - 0.5) * 0.6);
+      gnd = mix(gnd, vec3(0.40, 0.315, 0.22) * (0.55 + lum * 1.5), bare * 0.8);
+      float leaves = smoothstep(0.52, 0.72, nB + (nC - 0.5) * 0.5) * (1.0 - bare * 0.5);
+      gnd = mix(gnd, mix(vec3(0.33, 0.19, 0.09), vec3(0.46, 0.34, 0.16), nC) * (0.45 + lum * 1.9), leaves * 0.55);
+      float mossy = smoothstep(0.55, 0.40, nA) * smoothstep(0.62, 0.30, lum + (nC - 0.5) * 0.3);
+      gnd = mix(gnd, vec3(0.17, 0.19, 0.07) * (0.6 + lum * 1.8), mossy * 0.6);
+      gnd *= 0.72 + 0.5 * hwFbm(vWPos.xz * 0.11 + 5.0);          // broad light and dark patches
+      diffuseColor.rgb *= gnd;
+      float wetPatch = smoothstep(0.55, 0.35, nB) * (1.0 - vRock);
+      diffuseColor.rgb *= 1.0 - wetPatch * (0.18 + 0.35 * uMist.w);  // damp hollows are darker
       vec3 bw = pow(abs(vWNrm), vec3(4.0)); bw /= (bw.x + bw.y + bw.z);
       float rs = 0.11;
-      vec3 rock = texture2D(rockMap, vWPos.zy * rs).rgb * bw.x + texture2D(rockMap, vWPos.xz * rs).rgb * bw.y + texture2D(rockMap, vWPos.xy * rs).rgb * bw.z;
+      vec3 rock = (0.55 + 0.7 * hwFbm(vWPos.xz * 0.06 + vWPos.y * 0.09)) * (texture2D(rockMap, vWPos.zy * rs).rgb * bw.x + texture2D(rockMap, vWPos.xz * rs).rgb * bw.y + texture2D(rockMap, vWPos.xy * rs).rgb * bw.z);
       diffuseColor.rgb = mix(diffuseColor.rgb, rock, vRock);`)
     .replace('#include <color_fragment>', `#include <color_fragment>
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.94, 0.97), vSnow);`);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.94, 0.97), vSnow);`)
+    .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      roughnessFactor = mix(roughnessFactor, 0.32, wetPatch * (0.15 + 0.6 * uMist.w));`);
 };
 const BIOME_TINT = {
   ancient: new THREE.Color(0.9, 1.0, 0.85), pine: new THREE.Color(0.8, 0.9, 0.82), grassland: new THREE.Color(1.15, 1.12, 0.8),
@@ -177,7 +221,7 @@ const BIOME_TINT = {
   geo.computeVertexNormals();
   const nrm = geo.attributes.normal, colors = [], rockA = [], snowA = [];
   // vertex colours now only tint the photo texture: mossy green, bare earth, dark mud
-  const moss = new THREE.Color(0.62, 0.78, 0.5), earth = new THREE.Color(1, 0.95, 0.88), mud = new THREE.Color(0.45, 0.4, 0.34), dirt = new THREE.Color(1.1, 0.82, 0.56), c = new THREE.Color();
+  const moss = new THREE.Color(1.12, 1.1, 0.88), earth = new THREE.Color(1.3, 1.16, 0.98), mud = new THREE.Color(0.45, 0.4, 0.34), dirt = new THREE.Color(1.55, 1.22, 0.92), c = new THREE.Color();
   const S = THREE.MathUtils.smoothstep;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), ny = nrm.getY(i);
@@ -661,19 +705,24 @@ grassMat.onBeforeCompile = sh => {
     .replace('void main() {', 'varying float vGrassH;\nvoid main() {');
   sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying float vGrassH;\nvoid main() {\n vGrassH = uv.y;');
 };
-const bladeGeo = new THREE.PlaneGeometry(0.09, 0.75, 1, 3).translate(0, 0.37, 0);
-{ const p = bladeGeo.attributes.position, n = bladeGeo.attributes.normal;
-  for (let i = 0; i < p.count; i++) { const t = (p.getY(i)) / 0.75; p.setX(i, p.getX(i) * (1 - t * 0.9)); n.setXYZ(i, 0, 1, 0); } } // lit like the ground, from both sides
+const bladeGeo = mergeGeometries(Array.from({ length: HIGH ? 7 : 4 }, (_, i) => {
+  const len = 0.34 + ((i * 37) % 10) * 0.032, bend = 0.10 + ((i * 53) % 10) * 0.018, a = i * 2.4, r = 0.03 + (i % 3) * 0.05;
+  const g = new THREE.PlaneGeometry(0.026, len, 1, 3).translate(0, len / 2, 0), p = g.attributes.position;
+  for (let k = 0; k < p.count; k++) { const t = p.getY(k) / len; p.setX(k, p.getX(k) * (1 - t * 0.92)); p.setZ(k, bend * t * t); p.setY(k, p.getY(k) * (1 - 0.15 * t)); }
+  g.rotateY(a).translate(Math.sin(a) * r, 0, Math.cos(a) * r);
+  const n = g.attributes.normal; for (let k = 0; k < n.count; k++) n.setXYZ(k, 0, 1, 0);
+  return g;
+}));
 const grass = new THREE.InstancedMesh(bladeGeo, grassMat, GRASS);
 grass.frustumCulled = false; grass.receiveShadow = true; scene.add(grass);
 // undergrowth near the player: ferns with red berries, pebbles and small stones
 const UNDER = HIGH ? 2600 : 900, PEBBLES = HIGH ? 2500 : 800;
 const deco = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, n); m.frustumCulled = false; m.castShadow = HIGH; m.receiveShadow = true; m.count = 0; scene.add(m); return m; };
 const decoFerns = deco(fernGeo, fernMat, UNDER);
-const berryGeo = mergeGeometries([[0.25, 0.45, 0.2], [0.33, 0.5, 0.28], [0.2, 0.52, 0.32], [-0.3, 0.4, -0.2], [-0.24, 0.47, -0.3]].map(([x, y, z]) => new THREE.SphereGeometry(0.07, 6, 5).translate(x, y, z)));
+const berryGeo = mergeGeometries([[0.25, 0.45, 0.2], [0.33, 0.5, 0.28], [0.2, 0.52, 0.32], [-0.3, 0.4, -0.2], [-0.24, 0.47, -0.3]].map(([x, y, z]) => new THREE.SphereGeometry(0.042, 8, 6).translate(x, y, z)));
 const berries = deco(berryGeo, new THREE.MeshStandardMaterial({ color: 0xa3121b, roughness: 0.35 }), UNDER);
 const pebbleGeo = jitter(new THREE.IcosahedronGeometry(0.16, 1), 0.07).scale(1, 0.55, 1);
-const pebbleMat = rockMat.clone(); pebbleMat.color.setRGB(1.7, 1.65, 1.55);
+const pebbleMat = rockMat.clone(); pebbleMat.color.setRGB(2.3, 2.25, 2.1);
 const pebbles = deco(pebbleGeo, pebbleMat, PEBBLES);
 function placeUnder(cx, cz) {
   const e = new THREE.Euler(), c = new THREE.Color();
@@ -687,7 +736,7 @@ function placeUnder(cx, cz) {
       const s = 0.6 + Math.random() * 0.7;
       tmpM.compose(tmpP.set(x, h - 0.05, z), tmpQ.setFromEuler(e.set(0, Math.random() * 6.3, 0)), tmpS.setScalar(s));
       decoFerns.setMatrixAt(nf, tmpM); decoFerns.setColorAt(nf, c.setHSL(0.24 + Math.random() * 0.06, 0.4, 0.6 + Math.random() * 0.25));
-      berries.setMatrixAt(nf, Math.random() < 0.3 ? tmpM : tmpM.clone().scale(tmpS.setScalar(0)));
+      berries.setMatrixAt(nf, Math.random() < 0.1 ? tmpM : tmpM.clone().scale(tmpS.setScalar(0)));
       nf++;
     } else if (np < PEBBLES && (steep || fbm(x * 0.1 - 40, z * 0.1, 2) > 0.52)) {
       tmpM.compose(tmpP.set(x, h - 0.03, z), tmpQ.setFromEuler(e.set(Math.random(), Math.random() * 6.3, Math.random())), tmpS.setScalar(0.5 + Math.random() * Math.random() * 3));
@@ -709,14 +758,14 @@ function placeGrass(cx, cz) {
     const h = height(x, z);
     if (h < waterAt(x, z) + 0.5 || h > 30 || reserved(x, z, -0.6)) continue;
     if (Math.abs(height(x + 0.8, z) - h) > 0.55) continue;
-    const dens = fbm(x * 0.04, z * 0.04, 3); if (dens < 0.38) continue;
+    const dens = fbm(x * 0.04, z * 0.04, 3); if (dens < 0.42 || fbm(x * 0.23 + 17, z * 0.23, 2) > 0.62) continue;
     e.set((Math.random() - 0.5) * 0.4, Math.random() * Math.PI, (Math.random() - 0.5) * 0.4);
     const tall = Math.random() < 0.25 ? 1.8 : 1;
-    tmpS.set(1 + Math.random(), (0.6 + Math.random() * 0.9 * dens * 1.6) * tall, 1);
+    { const w = 1 + Math.random() * 0.8; tmpS.set(w, (0.6 + Math.random() * 0.9 * dens * 1.6) * tall, w); }
     tmpM.compose(tmpP.set(x, h - 0.05, z), tmpQ.setFromEuler(e), tmpS);
     grass.setMatrixAt(n, tmpM);
-    if (Math.random() < 0.3) c.setHSL(0.12 + Math.random() * 0.04, 0.3, 0.32 + Math.random() * 0.12); // dry straw
-    else c.setHSL(0.2 + Math.random() * 0.08, 0.38 + Math.random() * 0.15, 0.2 + Math.random() * 0.12);
+    if (Math.random() < 0.3) c.setHSL(0.11 + Math.random() * 0.03, 0.34, 0.24 + Math.random() * 0.12); // dry straw
+    else c.setHSL(0.19 + Math.random() * 0.05, 0.32 + Math.random() * 0.14, 0.12 + Math.random() * 0.1);
     grass.setColorAt(n++, c);
   }
   grass.count = n;
@@ -1045,10 +1094,10 @@ function blocked(x, z) {
 
 // ---------- day / night + weather mixing ----------
 const C = h => new THREE.Color(h);
-const SKY = { dayTop: C(0x3f7fc0), dayBot: C(0xbcd6e6), duskTop: C(0x2a3560), duskBot: C(0xe0895a), nightTop: C(0x02040b), nightBot: C(0x0b1222) };
+const SKY = { dayTop: C(0x46525a), dayBot: C(0x9a9d90), duskTop: C(0x1c1e28), duskBot: C(0x9a4f2c), nightTop: C(0x0b1018), nightBot: C(0x1e2731) };
 const W = k => { const a = WEATHERS[weather.prev] || WEATHERS.clear, b = WEATHERS[weather.type] || WEATHERS.clear; return a[k] * (1 - weather.blend) + b[k] * weather.blend; };
 function weatherTint() { const a = C((WEATHERS[weather.prev] || WEATHERS.clear).tint), b = C((WEATHERS[weather.type] || WEATHERS.clear).tint); return a.lerp(b, weather.blend); }
-const top = new THREE.Color(), bot = new THREE.Color();
+const top = new THREE.Color(), bot = new THREE.Color(); let cloudT = Math.random() * 500;
 function lighting(dt, now) {
   const t = (serverClock % DAY_LENGTH) / DAY_LENGTH;
   const ang = t * Math.PI * 2 - Math.PI * 0.32;
@@ -1069,11 +1118,20 @@ function lighting(dt, now) {
   stars.material.opacity = (1 - dayness) * (1 - storminess);
   scene.fog.color.copy(bot);
   scene.fog.density = W('fog') + (1 - dayness) * 0.004;
-  sun.intensity = Math.max(0, sunY) * 2.6 * (1 - dark * 0.85) + 0.05;
-  sun.color.setHSL(0.1, 0.6, 0.6 + Math.min(0.35, sunY));
-  hemi.intensity = (envTex ? 0.55 : 1) * (0.25 + dayness * 1.1 * (1 - dark * 0.4));
-  const envI = (0.04 + dayness * 0.75) * (1 - dark * 0.55);
+  sun.intensity = Math.pow(Math.max(0, sunY), 0.7) * 5.6 * (1 - dark * 0.9) + 0.05;
+  sun.color.setHSL(0.105, 0.55, 0.6 + Math.min(0.28, sunY));
+  hemi.intensity = (envTex ? 0.55 : 1) * (0.8 - dayness * 0.05 - dark * dayness * 0.2);
+  const envI = (0.07 + dayness * 0.36) * (1 - dark * 0.5);
   for (const m of envMats) m.envMapIntensity = envI;
+  grassMat.envMapIntensity = envI * 0.6;
+  // clouds, ground mist and drifting cloud shadow
+  const cover = 0.42 + dark * 0.75, windy = W('wind');
+  cloudT += dt * (0.6 + windy);
+  Object.assign(skyMat.uniforms.uTime, { value: cloudT }); skyMat.uniforms.uCover.value = Math.min(1, cover);
+  skyMat.uniforms.uFlash.value = flashLight.intensity * 0.22; skyMat.uniforms.moonAmt.value = (1 - dayness) * (1 - storminess);
+  grade.uniforms.uTime.value = (now / 1000) % 10;
+  atmos[0] = cloudT; atmos[1] += (height(myState.x, myState.z) - atmos[1]) * Math.min(1, dt * 1.5);
+  atmos[2] = W('mist') * (0.75 + 0.5 * dusk + 0.25 * (1 - dayness)); atmos[3] = groundWet;
   hemi.color.copy(top).lerp(C(0xffffff), 0.4);
   torch.intensity = (1 - dayness * (1 - dark * 0.6)) * 6;
   sky.position.copy(camera.position); stars.position.copy(camera.position);
@@ -1081,7 +1139,7 @@ function lighting(dt, now) {
   const lightDir = sunY > 0.05 ? sd : new THREE.Vector3(-sd.x, 0.6, -sd.z).normalize(); // moonlight
   sun.position.set(cx + lightDir.x * 120, height(cx, cz) + lightDir.y * 120, cz + lightDir.z * 120);
   sun.target.position.set(cx, height(cx, cz), cz);
-  if (sunY <= 0.05) { sun.intensity = 0.25 * (1 - storminess); sun.color.set(0x8fa8ff); }
+  if (sunY <= 0.05) { sun.intensity = 1.5 * (1 - storminess * 0.7); sun.color.set(0x8fa6c8); }
   // lightning flash
   if (boltT > 0) { boltT -= dt; flashLight.intensity = boltT > 0.2 ? 4 : boltT > 0.1 ? 0.5 : boltT > 0 ? 3 : 0; if (boltT <= 0 && boltMesh) { scene.remove(boltMesh); boltMesh = null; flashLight.intensity = 0; } }
   // wet ground: puddles fill, surfaces get glossy, grass bends in wind
