@@ -1,0 +1,7 @@
+Monster models by Quaternius (https://quaternius.com), downloaded from Poly Pizza (https://poly.pizza):
+- wolf.glb    "Wolf"            Public Domain (CC0)   https://poly.pizza/m/P1gU3Qkr9r
+- goblin.glb  "Orc"             Public Domain (CC0)   https://poly.pizza/m/5vO2YJsPEf
+- troll.glb   "Yeti"            Public Domain (CC0)   https://poly.pizza/m/ceRHrn8HHE
+- ogre.glb    "Demon"           Public Domain (CC0)   https://poly.pizza/m/LnfIziKv4o
+- witch.glb   "Animated Wizard" by Quaternius, CC-BY 3.0 (https://creativecommons.org/licenses/by/3.0/)
+                                https://poly.pizza/m/kttbFvCl2C

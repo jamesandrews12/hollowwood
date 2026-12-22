@@ -2,3 +2,6 @@ Textures from Poly Haven (https://polyhaven.com), licensed CC0 (public domain):
 - forrest_ground_01 (ground)
 - rock_face (cliffs and rocks)
 - bark_brown_02 (tree bark)
+
+Added: mossy_forest_1k.hdr (Poly Haven, CC0) - forest sky lighting.
+Scanned models in ../models (Poly Haven, CC0): rock_moss_set_01, fern_02, tree_stump_01, dead_tree_trunk.

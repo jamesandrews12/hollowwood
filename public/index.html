@@ -20,7 +20,6 @@
   #join button:hover { background: #d0573e; }
   #join .keys { margin-top: 18px; font-size: 13px; opacity: 0.7; text-align: left; line-height: 1.7; }
   #hud { position: fixed; inset: 0; pointer-events: none; display: none; }
-  #stats { position: absolute; left: 16px; bottom: 16px; padding: 12px 14px; width: 260px; }
   .bar { height: 14px; background: #3a1414; border-radius: 7px; overflow: hidden; margin: 4px 0 10px; }
   .bar div { height: 100%; background: linear-gradient(90deg, #c0392b, #e74c3c); transition: width 0.2s; }
   .row { display: flex; gap: 16px; font-size: 15px; }
@@ -38,7 +37,6 @@
   .mini { height: 7px; margin: 3px 0 6px; background: #1d1d26; border-radius: 4px; overflow: hidden; }
   .mini div { height: 100%; transition: width 0.3s; }
   .lbl { font-size: 12px; opacity: 0.85; display: flex; justify-content: space-between; }
-  #status { color: #8fd3ff; font-weight: bold; }
   #frost { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at center, rgba(255,255,255,0) 45%, rgba(190,225,255,0.55) 80%, rgba(235,248,255,0.95) 100%); }
   #sandtint { position: absolute; inset: 0; opacity: 0; background: #b07a3a; mix-blend-mode: multiply; }
   #join select { margin-top: 10px; width: 100%; padding: 9px; border-radius: 8px; background: #1a1622; color: #fff; border: 1px solid #555; font-family: inherit; font-size: 15px; }
@@ -46,6 +44,45 @@
   #chat { position: absolute; left: 16px; bottom: 150px; width: 300px; display: none; pointer-events: auto; padding: 8px; border-radius: 6px; border: 1px solid #555; background: rgba(0,0,0,0.7); color: #fff; font-family: inherit; font-size: 14px; }
   #hint { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); font-size: 13px; opacity: 0.75; text-shadow: 0 1px 3px #000; }
   #cross { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: rgba(255,255,255,0.6); }
+
+  /* ---- survival HUD: weathered leather and iron ---- */
+  #stats { position: absolute; left: 18px; bottom: 18px; width: 300px; padding: 14px 16px 12px; border-radius: 4px;
+    background: linear-gradient(180deg, rgba(28,22,16,.86), rgba(14,11,8,.9)), repeating-linear-gradient(45deg, rgba(255,255,255,.015) 0 2px, transparent 2px 5px);
+    border: 1px solid #4a3b28; box-shadow: inset 0 0 0 1px rgba(0,0,0,.6), inset 0 0 22px rgba(0,0,0,.7), 0 6px 18px rgba(0,0,0,.55); }
+  #stats::before { content: ''; position: absolute; inset: 4px; border: 1px dashed rgba(190,160,110,.18); border-radius: 2px; pointer-events: none; }
+  .vital { display: grid; grid-template-columns: 30px 1fr 38px; align-items: center; gap: 8px; margin: 6px 0; }
+  .vital svg { width: 26px; height: 26px; filter: drop-shadow(0 1px 2px #000); }
+  .vital .name { font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: #cdb892; opacity: .85; margin-bottom: 3px; }
+  .vital .val { font-size: 13px; text-align: right; color: #e8dcc0; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000; }
+  .gauge { position: relative; height: 10px; background: #0c0a08; border: 1px solid #3b2f20; box-shadow: inset 0 2px 4px rgba(0,0,0,.9); border-radius: 2px; overflow: hidden; }
+  .gauge div { height: 100%; transition: width .35s; box-shadow: inset 0 1px 0 rgba(255,255,255,.25), inset 0 -2px 3px rgba(0,0,0,.45); }
+  .gauge::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 9.5%, rgba(0,0,0,.55) 9.5% 10%); pointer-events: none; }
+  .vital.hp .gauge { height: 14px; }
+  .vital.low svg { animation: pulse .9s infinite; }
+  @keyframes pulse { 50% { transform: scale(1.18); filter: drop-shadow(0 0 6px #e74c3c); } }
+  #status { display: block; min-height: 16px; margin: 2px 0 6px; font-size: 12px; letter-spacing: 1px; text-transform: uppercase; color: #ff9a7a; text-shadow: 0 0 8px rgba(255,80,40,.5); }
+  .carry { display: flex; gap: 14px; padding-top: 8px; border-top: 1px solid rgba(190,160,110,.2); font-size: 14px; color: #e8dcc0; }
+  .carry span { opacity: .9 } .carry small { margin-left: auto; font-size: 11px; opacity: .55; letter-spacing: 1px; }
+  /* ---- backpack ---- */
+  #pack { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.55); pointer-events: auto; }
+  #pack.open { display: flex; }
+  .pack { display: grid; grid-template-columns: 220px 1fr; gap: 22px; padding: 22px 26px; width: min(760px, 94vw); border-radius: 6px; color: #e8dcc0;
+    background: radial-gradient(ellipse at 30% 20%, #4a3622, #23180f 70%); border: 2px solid #5b4329;
+    box-shadow: inset 0 0 0 3px #1a120a, inset 0 0 60px rgba(0,0,0,.75), 0 20px 60px rgba(0,0,0,.8); }
+  .pack h2 { grid-column: 1 / -1; margin: 0; font-size: 24px; letter-spacing: 3px; color: #e9c46a; text-shadow: 0 2px 4px #000; display: flex; justify-content: space-between; align-items: baseline; }
+  .pack h2 small { font-size: 12px; letter-spacing: 1px; color: #cdb892; opacity: .7; }
+  .pack h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: #cdb892; }
+  .equip { display: grid; gap: 8px; }
+  .eslot { display: flex; gap: 10px; align-items: center; padding: 8px; background: rgba(0,0,0,.35); border: 1px solid #5b4329; border-radius: 4px; font-size: 13px; }
+  .eslot .ic { width: 40px; height: 40px; display: grid; place-items: center; font-size: 24px; background: #120d08; border: 1px solid #3b2f20; border-radius: 3px; box-shadow: inset 0 2px 6px #000; }
+  .eslot em { display: block; font-style: normal; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; opacity: .55; }
+  .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 7px; }
+  .slot { position: relative; aspect-ratio: 1; display: grid; place-items: center; font-size: 28px; background: rgba(10,7,4,.65); border: 1px solid #3b2f20; border-radius: 3px; box-shadow: inset 0 2px 8px #000; }
+  .slot b { position: absolute; right: 4px; bottom: 2px; font-size: 13px; color: #fff; text-shadow: 0 1px 2px #000, 0 0 3px #000; }
+  .slot span { position: absolute; left: 0; right: 0; bottom: -1px; font-size: 9px; text-align: center; opacity: 0; }
+  .slot:hover { border-color: #e9c46a; } .slot:hover span { opacity: .8; }
+  .slot[title]:hover::after { content: attr(title); position: absolute; top: -24px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 12px; padding: 2px 7px; background: #120d08; border: 1px solid #5b4329; border-radius: 3px; z-index: 2; }
+  .packfoot { grid-column: 1 / -1; font-size: 12px; opacity: .6; text-align: center; }
   @media (max-width: 700px) { #crafts, #roster { display: none; } #stats { width: 200px; } }
 </style>
 <script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/" } }</script>
@@ -59,9 +96,10 @@
   <button id="play">Enter the forest</button>
   <div class="keys">
     <b>WASD</b> move · <b>Shift</b> sprint · <b>Mouse</b> look (click to lock)<br>
-    <b>Left click / Space</b> attack or chop trees and rocks<br>
+    <b>Left click</b> attack or chop · <b>Space</b> jump · <b>C / Ctrl</b> crouch · <b>E</b> climb a ledge · <b>Tab / I</b> backpack<br>
     <b>1</b> axe · <b>2</b> sword · <b>3</b> armour · <b>4</b> campfire · <b>5</b> wall · <b>6</b> shelter · <b>Enter</b> chat<br>Rain soaks you, cold makes you ill. Chop ferns for fibre. Make camp: build a campfire and a shelter together. Campfires warm and dry you; a shelter keeps the weather off.
   </div>
+  <div class="keys" style="font-size:11px;opacity:.55;margin-top:10px">Monster models by Quaternius (quaternius.com). "Animated Wizard" by Quaternius, licensed CC-BY 3.0. Textures from Poly Haven (CC0).</div>
 </div></div>
 
 <div id="hud">
@@ -71,15 +109,21 @@
   <div id="banner"></div>
   <div id="clock" class="panel">Day 1</div>
   <div id="roster" class="panel"></div>
-  <div id="stats" class="panel">
-    <div id="hptext">Health 100 / 100</div>
-    <div class="bar"><div id="hpbar" style="width:100%"></div></div>
-    <div class="lbl"><span>🔥 Warmth</span><span id="status"></span></div><div class="mini"><div id="warmbar" style="width:100%;background:linear-gradient(90deg,#5dade2,#f5b041)"></div></div>
-    <div class="lbl"><span>💧 Wetness</span></div><div class="mini"><div id="wetbar" style="width:0;background:#3498db"></div></div>
-    <div class="lbl"><span>🤒 Illness</span></div><div class="mini"><div id="sickbar" style="width:0;background:#7dcea0"></div></div>
-    <div class="row"><span>🪵 <b id="wood">0</b></span><span>🪨 <b id="stone">0</b></span><span>🌿 <b id="fibre">0</b></span><span>💀 <b id="kills">0</b></span></div>
-    <div class="row" style="margin-top:6px;font-size:13px;opacity:.8"><span id="gear">Bare hands</span></div>
+  <div id="stats">
+    <div class="vital hp" id="v-hp"><svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.2 3 4.5 6.6 4.5c2.1 0 3.5 1.2 4.4 2.6.9-1.4 2.3-2.6 4.4-2.6 3.6 0 5.7 3.7 4.2 7.2C19.5 16.4 12 21 12 21z" fill="#c0392b" stroke="#1a0f08" stroke-width="1"/></svg><div><div class="name">Health</div><div class="gauge"><div id="hpbar" style="width:100%;background:linear-gradient(180deg,#d9483a,#7d1a12)"></div></div></div><div class="val" id="hptext">100</div></div>
+    <div class="vital" id="v-warm"><svg viewBox="0 0 24 24"><path d="M12 2c1 4 5 6 5 11a5 5 0 0 1-10 0c0-2.4 1.2-3.8 2.3-5 .2 1.8 1 2.8 2 3.2C11 8.5 10.6 5 12 2z" fill="#e8892c" stroke="#1a0f08" stroke-width="1"/></svg><div><div class="name">Warmth</div><div class="gauge"><div id="warmbar" style="width:100%;background:linear-gradient(90deg,#3f7fb0,#e8892c)"></div></div></div><div class="val" id="warmval">100</div></div>
+    <div class="vital" id="v-wet"><svg viewBox="0 0 24 24"><path d="M12 2.5S5.5 10 5.5 14.5a6.5 6.5 0 0 0 13 0C18.5 10 12 2.5 12 2.5z" fill="#4f93c9" stroke="#1a0f08" stroke-width="1"/></svg><div><div class="name">Dampness</div><div class="gauge"><div id="wetbar" style="width:0;background:linear-gradient(180deg,#5aa3d8,#1f4f78)"></div></div></div><div class="val" id="wetval">0</div></div>
+    <div class="vital" id="v-sick"><svg viewBox="0 0 24 24"><path d="M12 6.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM11 1h2v4h-2zM11 19h2v4h-2zM1 11h4v2H1zM19 11h4v2h-4zM4 5.4l1.4-1.4 2.9 2.9-1.4 1.4zM15.7 17.1l1.4-1.4 2.9 2.9-1.4 1.4zM4 18.6l2.9-2.9 1.4 1.4-2.9 2.9zM15.7 6.9l2.9-2.9 1.4 1.4-2.9 2.9z" fill="#8fae4a" stroke="#1a0f08" stroke-width="1"/></svg><div><div class="name">Illness</div><div class="gauge"><div id="sickbar" style="width:0;background:linear-gradient(180deg,#a8c35a,#4b5f1e)"></div></div></div><div class="val" id="sickval">0</div></div>
+    <span id="status"></span>
+    <div class="carry"><span>🪵 <b id="wood">0</b></span><span>🪨 <b id="stone">0</b></span><span>🌿 <b id="fibre">0</b></span><span>💀 <b id="kills">0</b></span><small>TAB · BACKPACK</small></div>
+    <div style="display:none" id="gear"></div>
   </div>
+  <div id="pack"><div class="pack">
+    <h2>BACKPACK <small>Tab or I to close</small></h2>
+    <div><h3>Equipped</h3><div class="equip" id="equip"></div></div>
+    <div><h3>Carried</h3><div class="grid" id="slots"></div></div>
+    <div class="packfoot" id="packfoot"></div>
+  </div></div>
   <div id="crafts" class="panel craft"></div>
   <input id="chat" maxlength="120" placeholder="Say something…">
   <div id="dead">You were slain…</div>

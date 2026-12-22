@@ -5,6 +5,9 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { HALF, WORLD, WATER, height, fbm, MONSTERS, RECIPES, DAY_LENGTH, WEATHERS } from './shared.js';
 
 const $ = id => document.getElementById(id);
@@ -268,9 +271,68 @@ function makePlayer(hue, name, isMe) {
   return g;
 }
 
-function makeMonster(type) {
+// ---------- animated monster models (Quaternius via Poly Pizza, see models/CREDITS.txt) ----------
+// height: target size in world units; clips: which animation plays for each state
+const MODEL_DEFS = {
+  wolf:   { file: 'wolf',   height: 1.5, clips: { idle: 'Idle', walk: 'Walk', run: 'Gallop', attack: 'Attack', death: 'Death' } },
+  goblin: { file: 'goblin', height: 1.5, clips: { idle: 'Idle', walk: 'Walk', run: 'Run', attack: 'Weapon', death: 'Death' } },
+  troll:  { file: 'troll',  height: 3.6, clips: { idle: 'Idle', walk: 'Walk', run: 'Run', attack: 'Punch', death: 'Death' } },
+  witch:  { file: 'witch',  height: 2.0, clips: { idle: 'Idle', walk: 'Walk', run: 'Run', attack: 'Spell1', death: 'Death' } },
+  ogre:   { file: 'ogre',   height: 6.2, clips: { idle: 'Idle', walk: 'Walk', run: 'Run', attack: 'Punch', death: 'Death' } },
+};
+const models = {};
+const gltfLoader = new GLTFLoader();
+for (const [type, d] of Object.entries(MODEL_DEFS)) {
+  gltfLoader.load(`models/${d.file}.glb`, gltf => {
+    const root = gltf.scene;
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root, true);
+    const size = box.getSize(new THREE.Vector3());
+    const scale = d.height / Math.max(size.y, 1e-4);
+    root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; if (o.material) o.material.roughness = Math.max(0.7, o.material.roughness ?? 1); } });
+    models[type] = { scene: root, animations: gltf.animations, scale, lift: -box.min.y * scale };
+  }, undefined, err => console.warn('Could not load model', d.file, err));
+}
+const findClip = (anims, name) => anims.find(a => a.name === name || a.name.endsWith('|' + name));
+
+function makeModelMonster(type) {
+  const src = models[type], d = MODEL_DEFS[type];
   const g = new THREE.Group();
+  const body = SkeletonUtils.clone(src.scene);
+  body.scale.setScalar(src.scale); body.position.y = src.lift;
+  g.add(body);
+  const mixer = new THREE.AnimationMixer(body);
+  const actions = {};
+  for (const [state, name] of Object.entries(d.clips)) {
+    const clip = findClip(src.animations, name); if (!clip) continue;
+    actions[state] = mixer.clipAction(clip);
+    if (state === 'attack' || state === 'death') { actions[state].setLoop(THREE.LoopOnce); actions[state].clampWhenFinished = true; }
+  }
+  (actions.idle || Object.values(actions)[0])?.play();
+  return { g, mixer, actions, current: actions.idle ? 'idle' : null };
+}
+function playState(u, state, fade = 0.2) {
+  if (!u.actions?.[state] || u.current === state) return;
+  const next = u.actions[state], prev = u.actions[u.current];
+  next.reset().play();
+  if (prev) next.crossFadeFrom(prev, fade, false);
+  u.current = state;
+}
+
+function makeMonster(type) {
   const def = MONSTERS[type];
+  if (models[type]) {
+    const { g, mixer, actions, current } = makeModelMonster(type);
+    const bar = hpBar(Math.max(1, def.size * 0.9));
+    bar.position.y = MODEL_DEFS[type].height + 0.4;
+    g.add(bar);
+    if (def.boss) { const l = label('OGRE KING', '#f1c40f'); l.position.y = bar.position.y + 0.8; l.scale.set(5, 1.25, 1); g.add(l); }
+    g.userData = { bar, parts: { legs: [] }, flash: 0, mixer, actions, current };
+    scene.add(g);
+    return g;
+  }
+  // fallback: simple shapes until the model file has loaded
+  const g = new THREE.Group();
   const eye = glow(type === 'witch' ? 0x7dff4a : 0xff2a1a);
   const parts = { legs: [] };
   if (type === 'wolf') {
@@ -332,10 +394,11 @@ function jitter(geo, amt) {
   for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) + (Math.random() - 0.5) * amt, p.getY(i) + (Math.random() - 0.5) * amt, p.getZ(i) + (Math.random() - 0.5) * amt);
   geo.computeVertexNormals(); return geo;
 }
-const pineFoliageGeo = mergeGeometries([0, 1, 2, 3].map(i => jitter(new THREE.ConeGeometry(2.1 - i * 0.42, 2.6, 9, 2).translate(0, 3.0 + i * 1.45, 0), 0.25)));
-const pineTrunkGeo = new THREE.CylinderGeometry(0.18, 0.38, 3.6, 8).translate(0, 1.8, 0);
+const pineFoliageGeo = mergeGeometries(Array.from({ length: 8 }, (_, i) => jitter(new THREE.ConeGeometry(2.5 - i * 0.29, 2.2, 16, 3, true).rotateY(i * 0.7).translate(0, 3.4 + i * 1.15, 0), 0.32)));
+const pineTrunkGeo = new THREE.CylinderGeometry(0.12, 0.42, 9.5, 10).translate(0, 4.75, 0);
 const oakFoliageGeo = mergeGeometries([[0, 4.6, 0, 1.9], [1.2, 4.0, 0.4, 1.4], [-1.1, 4.2, -0.3, 1.5], [0.2, 5.6, -0.6, 1.3], [-0.4, 4.0, 1.1, 1.3]]
-  .map(([x, y, z, r]) => jitter(new THREE.IcosahedronGeometry(r, 1).translate(x, y, z), 0.35)));
+  .concat([[0.9, 5.2, 0.9, 1.1], [-1.0, 5.0, 0.8, 1.0], [1.0, 4.8, -1.0, 1.1]])
+  .map(([x, y, z, r]) => jitter(new THREE.IcosahedronGeometry(r, 3).translate(x, y, z), 0.5)));
 const oakTrunkGeo = new THREE.CylinderGeometry(0.28, 0.5, 4.2, 8).translate(0, 2.1, 0);
 const fernGeo = mergeGeometries(Array.from({ length: 9 }, (_, i) => {
   const g = new THREE.ConeGeometry(0.16, 1.5, 4).scale(1, 1, 0.25).translate(0, 0.75, 0);
@@ -346,8 +409,8 @@ const fernMat = new THREE.MeshStandardMaterial({ color: 0x4f7d34, roughness: 0.9
 fernMat.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);'); };
 const rockGeo = jitter(new THREE.IcosahedronGeometry(1.1, 1), 0.45).scale(1, 0.7, 1).translate(0, 0.35, 0);
 const barkMat = new THREE.MeshStandardMaterial({ map: barkPhoto, normalMap: barkNrm, roughness: 1 });
-const pineMat = new THREE.MeshStandardMaterial({ color: 0x2f5233, roughness: 0.9, flatShading: true });
-const oakMat = new THREE.MeshStandardMaterial({ color: 0x51702f, roughness: 0.9, flatShading: true });
+const pineMat = new THREE.MeshStandardMaterial({ color: 0x263f26, roughness: 0.95, side: THREE.DoubleSide, map: (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'); x.fillStyle = '#7a8f6a'; x.fillRect(0, 0, 128, 128); for (let i = 0; i < 1400; i++) { x.strokeStyle = `hsl(${95 + Math.random() * 30},${25 + Math.random() * 25}%,${20 + Math.random() * 45}%)`; x.lineWidth = 1; const a = Math.random() * 128, b = Math.random() * 128; x.beginPath(); x.moveTo(a, b); x.lineTo(a + (Math.random() - 0.5) * 10, b + 6 + Math.random() * 8); x.stroke(); } const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(4, 2); t.colorSpace = THREE.SRGBColorSpace; return t; })() });
+const oakMat = new THREE.MeshStandardMaterial({ color: 0x4a6a2c, roughness: 0.95, map: pineMat.map });
 const rockMat = new THREE.MeshStandardMaterial({ map: rockPhoto, normalMap: rockNrm, normalScale: new THREE.Vector2(1.5, 1.5), roughness: 0.9 });
 function inst(geo, mat) { const m = new THREE.InstancedMesh(geo, mat, MAX_RES); m.count = 0; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); return m; }
 const IM = { pineT: inst(pineTrunkGeo, barkMat), pineF: inst(pineFoliageGeo, pineMat), oakT: inst(oakTrunkGeo, barkMat), oakF: inst(oakFoliageGeo, oakMat), rock: inst(rockGeo, rockMat), fern: inst(fernGeo, fernMat) };
@@ -365,7 +428,7 @@ function addRes(r) {
   for (const k of keys) {
     const im = IM[k], i = im.count++;
     im.setMatrixAt(i, resMatrix(r));
-    tmpC.setHSL(k === 'rock' ? 0 : k === 'fern' ? 0.26 + (r.id % 5) * 0.015 : 0.28 + (r.id % 7) * 0.012, k === 'rock' ? 0 : 0.25, k.endsWith('F') || k === 'fern' ? 0.75 + (r.id % 5) * 0.06 : 0.85 + (r.id % 4) * 0.05);
+    if (scanned[k]) tmpC.setScalar(0.85 + (r.id % 7) / 50); else tmpC.setHSL(k === 'rock' ? 0 : k === 'fern' ? 0.26 + (r.id % 5) * 0.015 : 0.28 + (r.id % 7) * 0.012, k === 'rock' ? 0 : 0.25, k.endsWith('F') || k === 'fern' ? 0.75 + (r.id % 5) * 0.06 : 0.85 + (r.id % 4) * 0.05);
     im.setColorAt(i, tmpC);
     slot.idx.push(i);
     im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
@@ -377,6 +440,65 @@ function refreshRes(id, tilt = 0) {
   slot.keys.forEach((k, j) => { IM[k].setMatrixAt(slot.idx[j], resMatrix(r, tilt)); IM[k].instanceMatrix.needsUpdate = true; });
 }
 const shaking = new Map();
+
+// ---------- scanned assets (Poly Haven, CC0): real rocks, ferns, stumps, logs + forest sky light ----------
+const envMats = new Set();
+let envTex = null;
+new RGBELoader().load('textures/mossy_forest_1k.hdr', t => {
+  const pm = new THREE.PMREMGenerator(renderer);
+  envTex = pm.fromEquirectangular(t).texture; t.dispose(); pm.dispose();
+  scene.environment = envTex;
+});
+function collectEnvMats() { scene.traverse(o => { if (o.material && !o.material.isShaderMaterial && !o.material.isPointsMaterial && !o.material.isLineBasicMaterial && !o.material.isSpriteMaterial) envMats.add(o.material); }); }
+setInterval(() => { collectEnvMats(); envMats.delete(grassMat); }, 2000);
+const scanLoader = new GLTFLoader();
+function loadScan(name, cb) { scanLoader.load(`models/${name}/${name}.gltf`, g => {
+  const meshes = {}; g.scene.traverse(o => { if (o.isMesh) meshes[o.name] = o; }); cb(meshes);
+}, undefined, e => console.warn('scan failed', name, e)); }
+// centre a scanned mesh on x/z, sit its base on y=0 and scale it to a target width
+function prepScan(mesh, width, sink = 0) {
+  const geo = mesh.geometry.clone(); geo.computeBoundingBox();
+  const b = geo.boundingBox, c = b.getCenter(new THREE.Vector3()), sz = b.getSize(new THREE.Vector3());
+  geo.translate(-c.x, -b.min.y - sink * sz.y, -c.z);
+  const k = width / Math.max(sz.x, sz.z); geo.scale(k, k, k);
+  const mat = mesh.material; mat.side = THREE.DoubleSide; mat.envMapIntensity = 1;
+  return { geo, mat };
+}
+function swapInstanced(im, geo, mat, light = 0.85) {
+  im.geometry = geo; im.material = mat;
+  for (let i = 0; i < im.count; i++) im.setColorAt(i, tmpC.setScalar(light + ((i * 37) % 10) / 70));
+  if (im.instanceColor) im.instanceColor.needsUpdate = true;
+}
+const scanned = {};
+loadScan('rock_moss_set_01', m => {
+  const r = prepScan(m.rock_moss_set_01_rock03, 2.3, 0.08);
+  scanned.rock = true; swapInstanced(IM.rock, r.geo, r.mat, 0.9);
+});
+loadScan('fern_02', m => {
+  const big = prepScan(m.fern_02_b, 1.9), small = prepScan(m.fern_02_a, 1.4);
+  big.mat.alphaTest = Math.max(big.mat.alphaTest || 0, 0.5);
+  scanned.fern = true; swapInstanced(IM.fern, big.geo, big.mat, 0.9);
+  decoFerns.geometry = small.geo; decoFerns.material = big.mat;
+  for (let i = 0; i < decoFerns.count; i++) decoFerns.setColorAt(i, tmpC.setScalar(0.75 + ((i * 13) % 10) / 40));
+  if (decoFerns.instanceColor) decoFerns.instanceColor.needsUpdate = true;
+});
+// fallen logs and stumps scattered through the forest (decoration, seeded so every player sees the same)
+{
+  let seed = 9173; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const spots = n => { const out = []; for (let i = 0; i < n * 20 && out.length < n; i++) {
+    const x = (rnd() * 2 - 1) * (HALF - 30), z = (rnd() * 2 - 1) * (HALF - 30), h = height(x, z);
+    if (h < WATER + 0.6 || h > 30 || Math.hypot(x, z) < 12) continue;
+    if (Math.abs(height(x + 1.5, z) - h) > 0.7 || fbm(x * 0.02 + 7, z * 0.02, 2) < 0.45) continue;
+    out.push({ x, z, h, r: rnd() * 6.28, s: 0.8 + rnd() * 0.5 }); } return out; };
+  const place = (name, n, width) => loadScan(name, m => {
+    const { geo, mat } = prepScan(Object.values(m)[0], width, 0.12);
+    const pts = spots(n), im = new THREE.InstancedMesh(geo, mat, pts.length);
+    pts.forEach((p, i) => im.setMatrixAt(i, tmpM.compose(tmpP.set(p.x, p.h, p.z), tmpQ.setFromEuler(new THREE.Euler(0, p.r, 0)), tmpS.setScalar(p.s))));
+    im.castShadow = HIGH; im.receiveShadow = true; scene.add(im);
+  });
+  place('tree_stump_01', HIGH ? 45 : 18, 1.6);
+  place('dead_tree_trunk', HIGH ? 28 : 10, 5.5);
+}
 
 // ---------- grass (swaying in the wind) ----------
 const GRASS = HIGH ? 60000 : 16000, GRASS_R = HIGH ? 70 : 50;
@@ -568,6 +690,7 @@ const audio = (() => {
 let ws, myId = 0, me = null;
 const others = new Map(), mons = new Map(), boltMeshes = new Map();
 let serverClock = 0, serverDay = 1, lastState = null;
+const dying = [];
 let weather = { type: 'clear', prev: 'clear', blend: 1, wind: 0 };
 const myState = { x: 0, z: 0, ry: 0, hp: 100, maxHp: 100, dead: false, warmth: 100, wet: 0, sick: 0 };
 
@@ -601,7 +724,16 @@ function handle(m) {
     case 'swing': { const p = m.id === myId ? me : others.get(m.id)?.mesh; if (p) p.userData.swing = 1; break; }
     case 'mswing': { const mm = mons.get(m.mid); if (mm) mm.mesh.userData.lunge = 1; break; }
     case 'hit': { const mm = mons.get(m.mid); if (mm) { mm.mesh.userData.flash = 0.15; burst(m.x, height(m.x, m.z) + 1.2, m.z, 0x8a0000, 8); } break; }
-    case 'die': { const mm = mons.get(m.mid); if (mm) { scene.remove(mm.mesh); mons.delete(m.mid); } burst(m.x, height(m.x, m.z) + 1, m.z, 0x222222, 22, 7); break; }
+    case 'die': {
+      const mm = mons.get(m.mid);
+      if (mm) {
+        mons.delete(m.mid);
+        const u = mm.mesh.userData;
+        if (u.actions?.death) { playState(u, 'death', 0.1); dying.push({ mesh: mm.mesh, t: 2.2 }); }
+        else scene.remove(mm.mesh);
+      }
+      burst(m.x, height(m.x, m.z) + 1, m.z, 0x5a0a0a, 22, 7); break;
+    }
     case 'ouch': $('hurt').style.boxShadow = 'inset 0 0 160px rgba(200,0,0,0.7)'; setTimeout(() => $('hurt').style.boxShadow = 'inset 0 0 160px rgba(200,0,0,0)', 180); break;
     case 'respawn': myState.x = m.x; myState.z = m.z; break;
     case 'lightning': lightningStrike(m.x, m.z); break;
@@ -655,7 +787,11 @@ function applyState(s) {
 
 // ---------- HUD ----------
 function updateHud(p) {
-  $('hptext').textContent = `Health ${p.hp} / ${p.maxHp}`;
+  $('hptext').textContent = Math.round(p.hp);
+  $('warmval').textContent = Math.round(p.warmth); $('wetval').textContent = Math.round(p.wet); $('sickval').textContent = Math.round(p.sick);
+  $('v-hp').classList.toggle('low', p.hp / p.maxHp < 0.3); $('v-warm').classList.toggle('low', p.warmth < 25);
+  $('v-sick').classList.toggle('low', p.sick > 60); $('v-wet').classList.toggle('low', p.wet > 80);
+  lastMe = p; if ($('pack').classList.contains('open')) renderPack();
   $('hpbar').style.width = (p.hp / p.maxHp * 100) + '%';
   $('warmbar').style.width = p.warmth + '%';
   $('wetbar').style.width = p.wet + '%';
@@ -671,6 +807,30 @@ function updateHud(p) {
   });
   $('roster').innerHTML = '<b>Survivors</b><br>' + lastState.players.map(q =>
     `${q.dead ? '☠' : '●'} ${q.name.replace(/[<>&]/g, '')} — ${q.kills}`).join('<br>');
+}
+let lastMe = null;
+function renderPack() {
+  const p = lastMe; if (!p) return;
+  const eq = [
+    ['Weapon', p.sword ? ['🗡️', 'Iron Sword'] : ['🪓', 'Hand Axe']],
+    ['Tool', p.axe ? ['🪓', 'Felling Axe — double wood'] : ['✋', 'Nothing']],
+    ['Body', p.armor ? ['🛡️', 'Stone Armour'] : ['👕', 'Ragged tunic']],
+  ];
+  $('equip').innerHTML = eq.map(([slot, [ic, name]]) => `<div class="eslot"><div class="ic">${ic}</div><div><em>${slot}</em>${name}</div></div>`).join('');
+  const items = [
+    ['🪵', 'Wood', p.wood], ['🪨', 'Stone', p.stone], ['🌿', 'Plant fibre', p.fibre],
+    p.axe && ['🪓', 'Felling Axe', 1], p.sword && ['🗡️', 'Iron Sword', 1], p.armor && ['🛡️', 'Stone Armour', 1],
+    ['💀', 'Monster trophies', p.kills],
+  ].filter(i => i && i[2] > 0);
+  const SLOTS = 24;
+  $('slots').innerHTML = Array.from({ length: SLOTS }, (_, i) => {
+    const it = items[i]; return it ? `<div class="slot" title="${it[1]}">${it[0]}<b>${it[2]}</b></div>` : '<div class="slot"></div>';
+  }).join('');
+  $('packfoot').textContent = `${items.length} / ${SLOTS} slots used · ${p.camp ? 'Camp made ⛺' : 'No camp yet: build a campfire and a shelter together'}`;
+}
+function togglePack(open = !$('pack').classList.contains('open')) {
+  $('pack').classList.toggle('open', open);
+  if (open) { renderPack(); document.exitPointerLock?.(); for (const k in keys) keys[k] = false; }
 }
 function buildCraftPanel() {
   $('crafts').innerHTML = '<b style="font-size:14px">Crafting</b>' + Object.entries(RECIPES).map(([k, r], i) =>
@@ -694,9 +854,14 @@ addEventListener('keydown', e => {
     return;
   }
   if (!myId) return;
+  if (e.code === 'Tab' || e.code === 'KeyI') { e.preventDefault(); togglePack(); return; }
+  if (e.code === 'Escape' && $('pack').classList.contains('open')) { togglePack(false); return; }
+  if ($('pack').classList.contains('open')) return;
   if (e.key === 'Enter') { chatting = true; $('chat').style.display = 'block'; $('chat').focus(); document.exitPointerLock(); e.preventDefault(); return; }
   keys[e.code] = true;
-  if (e.code === 'Space') { send({ t: 'attack' }); e.preventDefault(); }
+  if (e.code === 'Space') { mv.jumpBuf = 0.15; e.preventDefault(); }
+  if (e.code === 'KeyE') tryClimb();
+  if (e.code === 'ControlLeft') e.preventDefault();
   const items = Object.keys(RECIPES); const n = parseInt(e.key);
   if (n >= 1 && n <= items.length) send({ t: 'craft', item: items[n - 1] });
 });
@@ -751,7 +916,9 @@ function lighting(dt, now) {
   scene.fog.density = W('fog') + (1 - dayness) * 0.004;
   sun.intensity = Math.max(0, sunY) * 2.6 * (1 - dark * 0.85) + 0.05;
   sun.color.setHSL(0.1, 0.6, 0.6 + Math.min(0.35, sunY));
-  hemi.intensity = 0.25 + dayness * 1.1 * (1 - dark * 0.4);
+  hemi.intensity = (envTex ? 0.55 : 1) * (0.25 + dayness * 1.1 * (1 - dark * 0.4));
+  const envI = (0.04 + dayness * 0.75) * (1 - dark * 0.55);
+  for (const m of envMats) m.envMapIntensity = envI;
   hemi.color.copy(top).lerp(C(0xffffff), 0.4);
   torch.intensity = (1 - dayness * (1 - dark * 0.6)) * 6;
   sky.position.copy(camera.position); stars.position.copy(camera.position);
@@ -824,40 +991,84 @@ function animateBody(g, moving, dt) {
   u.armR.rotation.x = u.swing > 0 ? -Math.sin(u.swing * Math.PI) * 2.0 : s * 0.8;
 }
 
+const mv = { vx: 0, vz: 0, vy: 0, yOff: 0, grounded: true, coyote: 0, jumpBuf: 0, crouch: false, sprint: false, h: 1, bob: 0, bobAmt: 0, climb: null };
+// E: climb a ledge 0.4–2.3 m high straight ahead (steep banks, rocks' tops)
+function tryClimb() {
+  if (mv.climb || !me || myState.dead) return;
+  const fxd = Math.sin(myState.ry), fzd = Math.cos(myState.ry), h0 = height(myState.x, myState.z) + mv.yOff;
+  for (const d of [0.8, 1.2, 1.6]) {
+    const nx = myState.x + fxd * d, nz = myState.z + fzd * d, lh = height(nx, nz), rise = lh - h0;
+    if (rise < 0.4 || rise > 2.3 || blocked(nx, nz)) continue;
+    const flat = Math.abs(height(nx + 0.5, nz) - lh) + Math.abs(height(nx, nz + 0.5) - lh);
+    if (flat > 0.6) continue; // top must be fairly flat to stand on
+    mv.climb = { t: 0, sx: myState.x, sz: myState.z, sy: h0, tx: nx, tz: nz, ty: lh + 0.02 };
+    mv.vx = mv.vz = mv.vy = 0; mv.jumpBuf = 0; mv.grounded = false; return;
+  }
+}
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
 
   if (me && !myState.dead) {
+    // movement ported from James's Ursina PlayerMovement script: acceleration, sprint FOV, crouch, jump, head bob, ledge climb
     let fx = 0, fz = 0;
     if (!chatting) { if (keys.KeyW) fz += 1; if (keys.KeyS) fz -= 1; if (keys.KeyA) fx += 1; if (keys.KeyD) fx -= 1; }
-    const moving = fx || fz;
     const hHere = height(myState.x, myState.z);
     const inWater = hHere < WATER - 0.3;
-    if (moving) {
-      const len = Math.hypot(fx, fz);
-      let sp = (keys.ShiftLeft && myState.sick < 50 ? 11 : 6.5);
+    const lim = HALF - 30;
+    let moving = false;
+    if (mv.climb) {
+      const c = mv.climb; c.t = Math.min(1, c.t + dt / 0.45);
+      let up = Math.min(c.t / 0.65, 1), fw = Math.max(0, (c.t - 0.65) / 0.35);
+      up = up * up * (3 - 2 * up); fw = fw * fw * (3 - 2 * fw);
+      myState.x = c.sx + (c.tx - c.sx) * fw; myState.z = c.sz + (c.tz - c.sz) * fw;
+      mv.yOff = (c.sy + (c.ty - c.sy) * up) - height(myState.x, myState.z);
+      if (c.t >= 1) { mv.climb = null; mv.yOff = 0; mv.vy = 0; mv.grounded = true; }
+      moving = true;
+    } else {
+      // crouch (C or Ctrl)
+      mv.crouch = !!(keys.KeyC || keys.ControlLeft) && !chatting;
+      mv.h += ((mv.crouch ? 0.6 : 1) - mv.h) * (1 - Math.exp(-12 * dt));
+      // walk / sprint / crouch speeds with smooth acceleration
+      mv.sprint = keys.ShiftLeft && fz > 0 && !mv.crouch && myState.sick < 50;
+      let sp = mv.crouch ? 3 : mv.sprint ? 11 : 6.5;
       if (myState.sick > 50) sp *= 0.75;
       if (inWater) sp *= 0.5;
       sp *= 1 - W('snow') * 0.25;
-      sp *= dt;
-      let dx = (Math.sin(yaw) * fz + Math.cos(yaw) * fx) / len * sp;
-      let dz = (Math.cos(yaw) * fz - Math.sin(yaw) * fx) / len * sp;
-      const lim = HALF - 30;
-      const climb = (nx, nz) => height(nx, nz) - hHere < 0.9 * Math.max(sp, 0.12) * 4 || height(nx, nz) < hHere; // too steep = can't climb
-      if (!blocked(myState.x + dx, myState.z) && climb(myState.x + dx, myState.z)) myState.x = Math.max(-lim, Math.min(lim, myState.x + dx));
-      if (!blocked(myState.x, myState.z + dz) && climb(myState.x, myState.z + dz)) myState.z = Math.max(-lim, Math.min(lim, myState.z + dz));
-      myState.ry = lerpAngle(myState.ry, Math.atan2(dx, dz), Math.min(1, dt * 12));
-    } else if (document.pointerLockElement) {
-      myState.ry = lerpAngle(myState.ry, yaw, Math.min(1, dt * 8));
+      let tx = 0, tz = 0;
+      if (fx || fz) { const len = Math.hypot(fx, fz); tx = (Math.sin(yaw) * fz + Math.cos(yaw) * fx) / len * sp; tz = (Math.cos(yaw) * fz - Math.sin(yaw) * fx) / len * sp; }
+      const rate = !mv.grounded ? 3 : (fx || fz) ? 12 : 15;
+      const k = 1 - Math.exp(-rate * dt);
+      mv.vx += (tx - mv.vx) * k; mv.vz += (tz - mv.vz) * k;
+      const dx = mv.vx * dt, dz = mv.vz * dt;
+      moving = Math.hypot(mv.vx, mv.vz) > 0.2;
+      const climbable = (nx, nz) => !mv.grounded || height(nx, nz) - hHere < 0.9 * Math.max(Math.hypot(dx, dz), 0.12) * 4 || height(nx, nz) < hHere;
+      if (!blocked(myState.x + dx, myState.z) && climbable(myState.x + dx, myState.z)) myState.x = Math.max(-lim, Math.min(lim, myState.x + dx)); else mv.vx = 0;
+      if (!blocked(myState.x, myState.z + dz) && climbable(myState.x, myState.z + dz)) myState.z = Math.max(-lim, Math.min(lim, myState.z + dz)); else mv.vz = 0;
+      if (fx || fz) myState.ry = lerpAngle(myState.ry, Math.atan2(tx, tz), Math.min(1, dt * 12));
+      else if (document.pointerLockElement) myState.ry = lerpAngle(myState.ry, yaw, Math.min(1, dt * 8));
+      // jump with coyote time and a jump buffer, then gravity
+      mv.coyote = mv.grounded ? 0.12 : Math.max(0, mv.coyote - dt);
+      if (mv.jumpBuf > 0 && mv.coyote > 0 && !inWater) { mv.vy = mv.crouch ? 5.6 : 8; mv.grounded = false; mv.jumpBuf = 0; mv.coyote = 0; }
+      mv.jumpBuf = Math.max(0, mv.jumpBuf - dt);
+      if (!mv.grounded) {
+        mv.vy = Math.max(mv.vy - 22 * dt, -35);
+        mv.yOff += mv.vy * dt;
+        if (mv.yOff <= 0) { mv.yOff = 0; mv.vy = 0; mv.grounded = true; }
+      }
     }
     // sandstorms shove you around
     const push = W('sand') * 1.6 * dt;
     if (push > 0 && !blocked(myState.x + Math.cos(weather.wind) * push, myState.z + Math.sin(weather.wind) * push)) { myState.x += Math.cos(weather.wind) * push; myState.z += Math.sin(weather.wind) * push; }
-    let py = height(myState.x, myState.z);
-    if (inWater) py = Math.max(py, WATER - 1.1) ;
+    let py = height(myState.x, myState.z) + mv.yOff;
+    if (inWater) py = Math.max(py, WATER - 1.1);
     me.position.set(myState.x, py, myState.z);
     me.rotation.y = myState.ry;
+    me.scale.set(1, mv.h, 1);
+    // head bob and sprint field of view
+    if (moving && mv.grounded && !mv.climb) mv.bob += dt * 12 * (mv.sprint ? 1.4 : 1) * (mv.crouch ? 0.65 : 1);
+    mv.bobAmt += ((moving && mv.grounded ? (mv.crouch ? 0.5 : 1) : 0) - mv.bobAmt) * (1 - Math.exp(-10 * dt));
+    camera.fov += ((mv.sprint && moving ? 75 : 65) - camera.fov) * (1 - Math.exp(-8 * dt)); camera.updateProjectionMatrix();
     // shivering
     if (myState.warmth < 30) me.position.x += Math.sin(now / 20) * 0.02;
     animateBody(me, moving, dt);
@@ -868,10 +1079,12 @@ function frame(now) {
 
   // camera follows behind, never below ground
   const cx = myState.x, cz = myState.z, cy = me ? me.position.y : height(cx, cz);
-  const camD = 9;
+  const camD = 9 - (1 - mv.h) * 3;
+  const bobY = Math.sin(mv.bob) * 0.09 * mv.bobAmt, bobX = Math.cos(mv.bob * 0.5) * 0.045 * mv.bobAmt;
   camera.position.set(cx - Math.sin(yaw) * Math.cos(pitch) * camD, cy + 2 + Math.sin(pitch) * camD, cz - Math.cos(yaw) * Math.cos(pitch) * camD);
   camera.position.y = Math.max(camera.position.y, height(camera.position.x, camera.position.z) + 0.6, WATER + 0.3);
-  camera.lookAt(cx, cy + 2, cz);
+  camera.position.y += bobY; camera.position.x += bobX * Math.cos(yaw); camera.position.z -= bobX * Math.sin(yaw);
+  camera.lookAt(cx, cy + 2 * mv.h + bobY, cz);
   if (myState.sick > 40) { camera.rotation.z += Math.sin(now / 900) * 0.02 * (myState.sick / 100); }
   torch.position.set(cx, cy + 3, cz);
 
@@ -889,11 +1102,25 @@ function frame(now) {
     u.walk = (u.walk || 0) + dt * (o.anim ? 12 : 0);
     u.parts.legs.forEach((l, i) => l.rotation.x = o.anim ? Math.sin(u.walk + i * Math.PI) * 0.6 : 0);
     u.lunge = Math.max(0, (u.lunge || 0) - dt * 3);
-    const lunge = Math.sin(u.lunge * Math.PI) * 0.8;
+    let lunge = Math.sin(u.lunge * Math.PI) * 0.8;
+    if (u.mixer) {
+      lunge *= 0.3;
+      const speed = Math.hypot(o.tx - o.x, o.tz - o.z) / Math.max(dt, 1e-3);
+      if (u.lunge > 0.3) playState(u, 'attack', 0.1);
+      else if (!o.anim) playState(u, 'idle');
+      else playState(u, speed > MONSTERS[o.type].speed * 0.45 && MONSTERS[o.type].speed > 6 ? 'run' : 'walk');
+      u.mixer.update(dt);
+    }
     o.mesh.position.set(o.x + Math.sin(o.ry) * lunge, y, o.z + Math.cos(o.ry) * lunge);
     o.mesh.rotation.y = o.ry;
     u.bar.quaternion.copy(camera.quaternion).premultiply(o.mesh.quaternion.clone().invert());
     if (u.flash > 0) { u.flash -= dt; o.mesh.scale.setScalar(1.12); } else o.mesh.scale.setScalar(1);
+  }
+  for (let i = dying.length - 1; i >= 0; i--) {
+    const d = dying[i]; d.t -= dt; d.mesh.userData.mixer.update(dt);
+    d.mesh.userData.bar.visible = false;
+    if (d.t < 0.5) d.mesh.position.y -= dt * 1.5; // sink into the ground
+    if (d.t <= 0) { scene.remove(d.mesh); dying.splice(i, 1); }
   }
   for (const o of boltMeshes.values()) {
     o.x += (o.tx - o.x) * k; o.z += (o.tz - o.z) * k;
