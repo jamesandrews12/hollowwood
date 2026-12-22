@@ -437,14 +437,42 @@ function saveWorld() {
   for (const p of players.values()) storeProfile(p);
   const data = { version: 1, savedAt: new Date().toISOString(), clock, day, weather: weather.type,
     builds: [...builds.values()], profiles: Object.fromEntries(profiles) };
-  try {
-    fs.writeFileSync(SAVE_FILE + '.tmp', JSON.stringify(data));
-    fs.renameSync(SAVE_FILE + '.tmp', SAVE_FILE);
-  } catch (e) { console.error('Save failed:', e.message); }
+  return writeSave(JSON.stringify(data)).catch(e => console.error('Save failed:', e.message));
 }
-function loadWorld() {
-  let d;
-  try { d = JSON.parse(fs.readFileSync(SAVE_FILE, 'utf8')); } catch { return console.log('No save found, starting a new world.'); }
+
+// Storage: a free Upstash Redis database when UPSTASH_REDIS_REST_URL and
+// UPSTASH_REDIS_REST_TOKEN are set (survives Render restarts), otherwise a local file.
+const DB_URL = (process.env.UPSTASH_REDIS_REST_URL || '').replace(/\/$/, '');
+const DB_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || '';
+const DB_KEY = process.env.SAVE_KEY || 'hollowwood-save';
+const useDb = /^https?:\/\//.test(DB_URL) && DB_TOKEN;
+async function db(cmd, body) {
+  const r = await fetch(`${DB_URL}/${cmd}/${encodeURIComponent(DB_KEY)}`, {
+    method: body === undefined ? 'GET' : 'POST', body, headers: { Authorization: `Bearer ${DB_TOKEN}` },
+    signal: AbortSignal.timeout(8000),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(j.error || `database replied ${r.status}`);
+  return j.result;
+}
+async function writeSave(text) {
+  if (useDb) return db('set', text);
+  fs.writeFileSync(SAVE_FILE + '.tmp', text);
+  fs.renameSync(SAVE_FILE + '.tmp', SAVE_FILE);
+}
+async function readSave() {
+  if (useDb) return db('get');
+  try { return fs.readFileSync(SAVE_FILE, 'utf8'); } catch { return null; }
+}
+async function loadWorld() {
+  console.log(useDb ? 'Saving to the Upstash database.' : `Saving to ${SAVE_FILE}`);
+  let d, text;
+  try { text = await readSave(); } catch (e) {
+    // never start a blank world over a save we merely failed to read
+    console.error('Could not reach the save database:', e.message); process.exit(1);
+  }
+  if (!text) return console.log('No save found, starting a new world.');
+  try { d = JSON.parse(text); } catch { return console.log('Save is unreadable, starting a new world.'); }
   if (d.version !== 1) return console.log('Unknown save version, starting a new world.');
   if (Number.isFinite(d.clock)) clock = d.clock;
   if (Number.isInteger(d.day) && d.day > 0) day = d.day;
@@ -457,9 +485,9 @@ function loadWorld() {
   for (const [k, v] of Object.entries(d.profiles || {})) if (v && typeof v === 'object') profiles.set(k, v);
   console.log(`Loaded save: day ${day}, ${builds.size} builds, ${profiles.size} players.`);
 }
-loadWorld();
+await loadWorld();
 setInterval(saveWorld, 30000);
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { saveWorld(); console.log('World saved.'); process.exit(0); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { await saveWorld(); console.log('World saved.'); process.exit(0); });
 
 server.listen(PORT, () => {
   console.log(`Hollowwood running: http://localhost:${PORT}`);
