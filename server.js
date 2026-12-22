@@ -109,6 +109,7 @@ wss.on('connection', ws => {
       if (process.env.HW_DEBUG && /^\/time \d+$/.test(text)) { // hour of day, 0-23
         clock = (day - 1) * DAY_LENGTH + (((+text.slice(6) - 6 + 24) % 24) / 24) * DAY_LENGTH; return;
       }
+      if (process.env.HW_DEBUG && /^\/spawn \w+$/.test(text) && MONSTERS[text.slice(7)]) { spawnMonster(text.slice(7), me); return; }
       if (text) broadcast({ t: 'msg', text: `${me.name}: ${text}` });
     }
   });

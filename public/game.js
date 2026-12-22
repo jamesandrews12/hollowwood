@@ -278,7 +278,7 @@ const MODEL_DEFS = {
   goblin: { file: 'goblin', height: 1.5, clips: { idle: 'Idle', walk: 'Walk', run: 'Run', attack: 'Weapon', death: 'Death' } },
   troll:  { file: 'troll',  height: 3.6, clips: { idle: 'Idle', walk: 'Walk', run: 'Run', attack: 'Punch', death: 'Death' } },
   witch:  { file: 'witch',  height: 2.0, clips: { idle: 'Idle', walk: 'Walk', run: 'Run', attack: 'Spell1', death: 'Death' } },
-  ogre:   { file: 'ogre',   height: 6.2, clips: { idle: 'Idle', walk: 'Walk', run: 'Run', attack: 'Punch', death: 'Death' } },
+  ogre:   { file: 'ogre_king', height: 6.2, procedural: true, clips: { idle: 'Idle', walk: 'Walk', run: 'Run', attack: 'Punch', death: 'Death' } },
 };
 const models = {};
 const gltfLoader = new GLTFLoader();
@@ -309,7 +309,7 @@ function makeModelMonster(type) {
     if (state === 'attack' || state === 'death') { actions[state].setLoop(THREE.LoopOnce); actions[state].clampWhenFinished = true; }
   }
   (actions.idle || Object.values(actions)[0])?.play();
-  return { g, mixer, actions, current: actions.idle ? 'idle' : null };
+  return { g, mixer, actions, current: actions.idle ? 'idle' : null, body };
 }
 function playState(u, state, fade = 0.2) {
   if (!u.actions?.[state] || u.current === state) return;
@@ -322,12 +322,12 @@ function playState(u, state, fade = 0.2) {
 function makeMonster(type) {
   const def = MONSTERS[type];
   if (models[type]) {
-    const { g, mixer, actions, current } = makeModelMonster(type);
+    const { g, mixer, actions, current, body } = makeModelMonster(type);
     const bar = hpBar(Math.max(1, def.size * 0.9));
     bar.position.y = MODEL_DEFS[type].height + 0.4;
     g.add(bar);
     if (def.boss) { const l = label('OGRE KING', '#f1c40f'); l.position.y = bar.position.y + 0.8; l.scale.set(5, 1.25, 1); g.add(l); }
-    g.userData = { bar, parts: { legs: [] }, flash: 0, mixer, actions, current };
+    g.userData = { bar, parts: { legs: [] }, flash: 0, mixer, actions, current, body, procedural: !!MODEL_DEFS[type].procedural, baseLift: body.position.y };
     scene.add(g);
     return g;
   }
@@ -729,7 +729,7 @@ function handle(m) {
       if (mm) {
         mons.delete(m.mid);
         const u = mm.mesh.userData;
-        if (u.actions?.death) { playState(u, 'death', 0.1); dying.push({ mesh: mm.mesh, t: 2.2 }); }
+        if (u.actions?.death || u.procedural) { playState(u, 'death', 0.1); dying.push({ mesh: mm.mesh, t: 2.2 }); }
         else scene.remove(mm.mesh);
       }
       burst(m.x, height(m.x, m.z) + 1, m.z, 0x5a0a0a, 22, 7); break;
@@ -1110,6 +1110,13 @@ function frame(now) {
       else if (!o.anim) playState(u, 'idle');
       else playState(u, speed > MONSTERS[o.type].speed * 0.45 && MONSTERS[o.type].speed > 6 ? 'run' : 'walk');
       u.mixer.update(dt);
+      if (u.procedural) {
+        u.walk = (u.walk || 0) + dt * (o.anim ? 5 : 1.2);
+        const st = o.anim ? 1 : 0.25;
+        u.body.position.y = u.baseLift + Math.abs(Math.sin(u.walk)) * 0.25 * st;
+        u.body.rotation.z = Math.sin(u.walk) * 0.07 * st;
+        u.body.rotation.x = (o.anim ? 0.06 : 0) + Math.sin(u.lunge * Math.PI) * 0.35;
+      }
     }
     o.mesh.position.set(o.x + Math.sin(o.ry) * lunge, y, o.z + Math.cos(o.ry) * lunge);
     o.mesh.rotation.y = o.ry;
@@ -1118,6 +1125,7 @@ function frame(now) {
   }
   for (let i = dying.length - 1; i >= 0; i--) {
     const d = dying[i]; d.t -= dt; d.mesh.userData.mixer.update(dt);
+    if (d.mesh.userData.procedural) d.mesh.userData.body.rotation.x = Math.min(Math.PI / 2, d.mesh.userData.body.rotation.x + dt * 2);
     d.mesh.userData.bar.visible = false;
     if (d.t < 0.5) d.mesh.position.y -= dt * 1.5; // sink into the ground
     if (d.t <= 0) { scene.remove(d.mesh); dying.splice(i, 1); }
